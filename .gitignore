@@ -1,0 +1,20 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Data and generated artifacts
+data/
+*.catalog
+*.heap
+*.btree
+*.vec
+*.hnsw
+*.idx
+
+# Assignment PDF (not ours to redistribute)
+CPSC513_Final_Project.pdf
+
+# OS
+.DS_Store
