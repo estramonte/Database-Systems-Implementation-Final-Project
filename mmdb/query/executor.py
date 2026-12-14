@@ -147,7 +147,7 @@ def run_vector_first(query: FindQuery, engine, query_vector: np.ndarray) -> tupl
         )
     k = query.limit
     total_live = len(engine.catalog.live_vector_rows(media_code))
-    overfetch = k
+    overfetch = k * 2  # "k x overfetch": start above 1x, then double until satisfied
     examined = 0
     survivors: list[dict] = []
     while True:

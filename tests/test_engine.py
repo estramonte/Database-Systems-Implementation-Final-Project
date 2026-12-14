@@ -82,6 +82,23 @@ def test_index_matches_brute_force(engine_with_images):
     assert result.plan_name == "index"
 
 
+def test_index_narrows_timestamp_range_and_agrees_with_scan(engine_with_images):
+    engine = engine_with_images
+    mid_ts = 1_700_000_000 + 150 * 1000
+    query_text = f"FIND IMAGE WHERE camera = 'phone' AND timestamp >= {mid_ts - 1000} AND timestamp < {mid_ts + 1000} LIMIT 1000"
+
+    engine.set_strategy("index")
+    idx_result = run_query(query_text, engine)
+    engine.set_strategy("scan")
+    scan_result = run_query(query_text, engine)
+
+    assert sorted(r["object_id"] for r in idx_result.rows) == sorted(r["object_id"] for r in scan_result.rows)
+    assert len(idx_result.rows) > 0  # make sure the window actually selects something
+    for r in idx_result.rows:
+        assert r["camera"] == "phone"
+        assert mid_ts - 1000 <= r["timestamp"] < mid_ts + 1000
+
+
 def test_index_and_scan_agree_with_extra_predicate(engine_with_images):
     engine = engine_with_images
     engine.set_strategy("index")
