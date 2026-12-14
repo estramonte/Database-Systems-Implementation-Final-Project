@@ -128,8 +128,131 @@ on Apple Silicon and its IVF index needs a training step that complicates
 the "ingest real data, then grow synthetically" scaling story; hnswlib's
 incremental `add_items` fits an append-only ingestion workflow directly.
 
----
+## Indexed attributes and traditional index structure
 
-*(Indexed attributes, traditional index structure, page/node layout,
-vector similarity metric, ANN parameters, filter-first vs. vector-first,
-and update/deletion handling are added as Stages 2-4 land.)*
+**Choice:** a single B+ tree implementation (`mmdb/btree/btree.py`),
+instantiated twice: a unique index on `object_id` (8-byte key) and a
+composite index on `(camera, timestamp)` (24-byte key: 16-byte
+null-padded ASCII camera + 8-byte biased-signed timestamp). Keys are
+fixed-width byte strings so the tree never needs a type-aware comparator.
+The composite index only contains entries for records that *have* a
+`camera` field, i.e. images -- audio's analogous attribute (`speaker`)
+isn't part of this index.
+
+**Alternative considered:** a hash index for the unique `object_id`
+lookup (the PDF explicitly allows B+ tree, hash, or inverted/tag index),
+and/or a single-column index on `camera` with timestamp filtering done
+only in the post-filter step.
+
+**Tradeoff:** a hash index would be faster for pure point lookups
+(O(1) vs O(log n)) but can't serve the composite index's range scans at
+all, and workload 2's example query (`camera = 'drone' AND timestamp >=
+...`) wants exactly that range capability. Reusing one B+ tree
+implementation for both indexes (rather than building a hash index too)
+keeps the amount of from-scratch storage code smaller, at the cost of
+object_id lookups being O(log n) instead of O(1) -- acceptable at this
+project's scale (≤100k keys, tree height stays at 2-3 even with the
+small B+ tree order forced is far smaller for the real page-derived
+order). The composite index narrows its range scan using the *tightest*
+AND-combined timestamp bound it can extract from the WHERE clause
+(`mmdb/query/executor.py:_extract_timestamp_bounds`), then re-checks every
+predicate against the fetched rows regardless -- so an imprecise bound
+can only cost extra work, never a wrong answer.
+
+## Page / node organization
+
+**Choice:** one B+ tree node per 4KB page (matching the catalog's page
+size), header `(node_type, num_keys, next_leaf)` followed by a flat array
+of fixed-width entries -- `[key, RID]` for leaves, `[key, child_ptr]` for
+internal nodes (see `mmdb/btree/node.py`). Order (max keys per node) is
+*derived* from the page size and key size, not a fixed constant:
+`(4096 - 7) // (key_size + value_size)`.
+
+**Alternative considered:** a larger, configurable node size independent
+of the storage layer's page size (e.g. 16KB nodes spanning 4 pages).
+
+**Tradeoff:** one-node-per-page keeps every page access -- heap or B+
+tree -- going through the exact same buffer pool unit, so "page
+requests" is one comparable number across access methods (the thing
+Stage 5 needs to measure). A larger node would mean fewer, flatter trees
+(higher fanout, shorter trees) at the cost of that uniformity and of
+more complex multi-page node I/O.
+
+## Vector similarity metric
+
+**Choice:** cosine similarity throughout (exact and ANN), implemented as
+a plain dot product since every stored embedding is L2-normalized at
+ingest time.
+
+**Alternative considered:** Euclidean (L2) distance, or raw (non-unit)
+inner product.
+
+**Tradeoff:** CLIP and MFCC-derived embeddings are conventionally
+compared by cosine similarity (direction, not magnitude, carries the
+semantic signal), and normalizing once at ingest turns every similarity
+computation into a dot product -- cheaper than computing norms per
+query and makes the exact-search baseline (`matrix @ query`) a single
+BLAS call.
+
+## ANN structure and parameters
+
+**Choice:** hnswlib, two fixed configurations -- A (M=16,
+ef_construction=100, ef_search=32) and B (M=32, ef_construction=200,
+ef_search=128) -- per the spec. hnswlib's own integer labels are our
+`object_id`s directly (see `mmdb/vectorsearch/ann.py`), so `mark_deleted`
+and incremental growth never need a row-index translation table.
+
+**Alternative considered:** IVF/IVFFlat (e.g. via faiss).
+
+**Tradeoff:** HNSW supports incremental `add_items` directly, matching
+this project's "ingest real data, then keep adding synthetic data"
+workflow; IVF needs an explicit training/clustering step over a
+representative sample before any vectors can be added, which doesn't fit
+an append-only ingestion story as cleanly. The cost is HNSW's higher
+memory overhead per vector (graph links) versus IVF's more compact
+inverted lists -- see `results/dataset_stats.csv` for measured index
+size vs. object count.
+
+## Filter-first vs. vector-first hybrid execution
+
+**Choice:** the planner estimates selectivity for equality WHERE
+predicates from the catalog's live per-value counts
+(`mmdb/query/planner.py:estimate_selectivity`) and picks filter-first
+when that estimate is at or below `hybrid_selectivity_threshold`,
+vector-first otherwise. `.set strategy filter_first|vector_first`
+overrides this for direct A/B comparison.
+
+**Alternative considered:** always run one fixed strategy; or pick based
+on absolute candidate count rather than selectivity fraction.
+
+**Tradeoff:** a fixed strategy is simpler but is exactly the kind of
+"guessing" the spec says not to do -- the threshold instead comes from
+where `results/workload5_hybrid.csv` shows the two strategies' latency
+curves cross as a function of camera selectivity (see
+`results/summary.md` and the report for the measured value, which
+replaces the `HYBRID_SELECTIVITY_THRESHOLD = 0.15` placeholder in
+`mmdb/config.py`). Range predicates aren't represented in the per-value
+counts, so they don't narrow the selectivity estimate -- documented
+simplification; this only affects which plan gets *picked*, since every
+plan re-checks every predicate on its output regardless.
+
+## Handling of updates and deletions
+
+**Choice:** `DELETE <id>` is a single-byte in-place patch of the
+catalog's `deleted` flag, plus removing the corresponding entry from
+both B+ trees and calling `mark_deleted` on every loaded ANN index for
+that object's media type. There is no `UPDATE`; the query language has
+no statement for it (per PROMPT.md's grammar) -- a logical update would
+be DELETE followed by a fresh ingest, which naturally gets a new
+object_id.
+
+**Alternative considered:** physically compacting/removing the heap
+record and rebalancing the B+ trees on delete.
+
+**Tradeoff:** tombstoning is O(1) and the simplest correct option;
+space from deleted records (and from the resulting underflowed B+ tree
+nodes) is never reclaimed. At this project's scale (≤100k objects, and
+deletes are a small fraction of the workload) the wasted space is
+negligible compared to the complexity of implementing node merging/
+redistribution, which the spec explicitly allows skipping if documented.
+

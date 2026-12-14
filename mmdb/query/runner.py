@@ -21,20 +21,27 @@ from mmdb.storage.catalog_record import CatalogRecord
 VECTOR_PLANS = set(PLAN_RUNNERS_WITH_VECTOR)
 
 
+def embed_file(path: str, media_type: str, engine) -> tuple:
+    """Embed a file for SIMILAR TO 'path'. Returns (vector, embedding_ms).
+    Public so callers that issue many queries against the same file (the
+    benchmark, across strategies/cameras) can embed once and reuse it."""
+    embedder = engine.catalog.image_embedder if media_type == "image" else engine.catalog.audio_embedder
+    t0 = time.perf_counter()
+    try:
+        vec = embedder.embed(path)
+    except FileNotFoundError:
+        raise QueryError(f"file not found: {path!r}")
+    except Exception as exc:  # decoding errors etc. -- never a raw traceback to the user
+        raise QueryError(f"could not read {path!r}: {exc}")
+    return vec, (time.perf_counter() - t0) * 1000
+
+
 def _embed_target(query: FindQuery, engine) -> tuple:
     """Returns (query_vector, embedding_ms)."""
     target = query.similar_to
-    embedder = engine.catalog.image_embedder if query.media_type == "image" else engine.catalog.audio_embedder
 
     if isinstance(target, SimilarToFile):
-        t0 = time.perf_counter()
-        try:
-            vec = embedder.embed(target.path)
-        except FileNotFoundError:
-            raise QueryError(f"file not found: {target.path!r}")
-        except Exception as exc:  # decoding errors etc. -- never a raw traceback to the user
-            raise QueryError(f"could not read {target.path!r}: {exc}")
-        return vec, (time.perf_counter() - t0) * 1000
+        return embed_file(target.path, query.media_type, engine)
 
     if isinstance(target, SimilarToObject):
         row = engine.catalog.get(target.object_id)
@@ -112,13 +119,14 @@ def _run_delete(query: DeleteQuery, engine) -> QueryResult:
     )
 
 
-def _run_find(query: FindQuery, engine) -> QueryResult:
-    plan = plan_find(query, engine)  # may raise QueryError (video, bad strategy override)
-
-    query_vector, embedding_ms = (None, 0.0)
-    if plan.name in VECTOR_PLANS:
-        query_vector, embedding_ms = _embed_target(query, engine)
-
+def run_planned_find(query: FindQuery, engine, plan: PlanChoice, query_vector=None,
+                      embedding_ms: float = 0.0) -> QueryResult:
+    """Execute an already-planned FIND, given a precomputed query vector
+    when the plan needs one. Split out from `_run_find` so a caller doing
+    many queries against the *same* SIMILAR TO target (as the benchmark
+    does, across strategies/cameras) can embed it once and reuse the
+    vector, instead of paying CPU CLIP/MFCC inference again per call.
+    """
     bp = engine.catalog.bp
     before_req, before_phys = bp.logical_requests, bp.physical_reads
     t0 = time.perf_counter()
@@ -134,6 +142,14 @@ def _run_find(query: FindQuery, engine) -> QueryResult:
         latency_ms=latency_ms, embedding_ms=embedding_ms, candidates_examined=candidates,
         page_requests=bp.logical_requests - before_req, physical_reads=bp.physical_reads - before_phys,
     )
+
+
+def _run_find(query: FindQuery, engine) -> QueryResult:
+    plan = plan_find(query, engine)  # may raise QueryError (video, bad strategy override)
+    query_vector, embedding_ms = (None, 0.0)
+    if plan.name in VECTOR_PLANS:
+        query_vector, embedding_ms = _embed_target(query, engine)
+    return run_planned_find(query, engine, plan, query_vector, embedding_ms)
 
 
 def run_query(text: str, engine) -> QueryResult:
