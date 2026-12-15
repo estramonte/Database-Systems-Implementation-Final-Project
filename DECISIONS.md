@@ -179,40 +179,51 @@ AND-combined timestamp bound it can extract from the WHERE clause
 predicate against the fetched rows regardless -- so an imprecise bound
 can only cost extra work, never a wrong answer.
 
-## Workload 2 query generation: fixed query set per scale
+## Workload 2 query generation: per-camera breakdown, fixed thresholds
 
-**Choice:** `workload_structured_query` draws its 120 `(camera,
-timestamp)` queries from its own fixed, scale-independent seed
-(`np.random.default_rng(20261215)` local to that function), so the exact
-same 120 queries run at every scale checkpoint.
+**Choice:** `workload_structured_query` reports index vs. scan separately
+for each of the 5 camera values, using the same `N_QUERIES_PER_CAMERA` =
+100 fixed timestamp thresholds (`fixed_timestamp_thresholds()`,
+`np.random.default_rng(20261215)`) for every camera and at every scale
+checkpoint -- 100 queries per camera, 500 per scale, 2,000 total, each
+run warm (latency) and cold (page requests), index and scan.
 
-**Alternative considered (and originally shipped):** drawing queries from
-a single RNG shared across the whole benchmark run, continuing to
-advance as checkpoints progressed.
+**Alternatives considered (both originally shipped at different points):**
+(1) one shared RNG, continuing to advance across checkpoints, drawing a
+camera value per query; (2) one fixed-but-mixed 120-query set (same
+queries at every scale, but camera values mixed together into one
+aggregate index-vs-scan number per scale).
 
-**Tradeoff:** the shared-RNG version confounded two effects in one
-number: corpus growth, and which camera values happened to get sampled
-at each checkpoint (sampling is intentionally uniform over the 5 camera
-values, not weighted by true frequency, so rare cameras like `spycam`
-are still testable at all -- see "Required Workloads" -- which means a
-120-query sample's realized mix of selectivities varies run to run).
-Rerunning workload 2 alone with a fixed query set
-(`results/workload2_structured_query.csv`) removed that confound and
-surfaced a different, more fundamental result: this fixed sample's mix
-(`tablet`=30, `phone`=28, `drone`=25, `dashcam`=21, `spycam`=16 -- see
-`scripts/benchmark.py:observations`, which recomputes this same seeded
-draw) leans toward the two least selective cameras, and with that mix
-the composite index touches *more* cold pages than a full scan at every
-scale (index/scan ratio 1.64 at 7k, rising to 2.20 at 100k) -- latency is
-still lower with the index throughout (fewer rows are JSON-deserialized
-on average), so this is purely a page-I/O finding. The lesson: an
-aggregate statistic over a selectivity-heterogeneous query mix is driven
-as much by which cameras got sampled as by corpus size, whether or not
-the query set is held fixed across scales. Workload 5's per-camera
-breakdown (one selectivity at a time) remains the reliable way to see
-cost vs. selectivity cleanly; workload 2's single aggregate number does
-not, and shouldn't be read as "the" index-vs-scan comparison in
-isolation.
+**Tradeoff:** (1) confounded corpus growth with which camera values
+happened to get sampled at each checkpoint. (2) removed that cross-scale
+confound but replaced it with a within-scale one: aggregating 120 queries
+whose camera mix leans arbitrarily toward one selectivity or another
+produces a single index-vs-scan number that is driven as much by that
+mix as by corpus size (see the "fixed-but-mixed" version's result,
+superseded here, in commit history). Breaking the result out per camera
+removes both confounds at once, at the cost of 5x more queries (500 vs.
+100 per scale) and a correspondingly longer benchmark run.
+
+**Measured result** (`results/workload2_structured_query.csv`,
+`results/workload2_page_requests_vs_selectivity.png`): scan's cold page
+cost is exactly flat across all 5 cameras at a given scale (211 pages at
+7k, 750 at 25k, 1,487 at 50k, 2,963 at 100k -- it always reads the whole
+heap regardless of the predicate, confirmed directly: these numbers equal
+`data/catalog/catalog.heap`'s page count at each scale). The index's cold
+page cost rises steeply with selectivity and crosses scan's flat line
+**consistently at every one of the four scale checkpoints**: the index
+wins through `dashcam` (selectivity 1.0-1.4%) and loses from `drone`
+(selectivity 10.0-11.1%) onward, at 7k, 25k, 50k, *and* 100k alike --
+i.e. **the selectivity below which the index reads fewer pages than the
+scan is bracketed between ~1% and ~10%**, tightening toward (1.03%,
+10.00%] as the corpus grows (the bracket's endpoints converge on this
+dataset's true designed camera frequencies -- `dashcam`=1%, `drone`=10%,
+see `scripts/ingest.py:CAMERA_WEIGHTS` -- as sample size grows and the
+smallest checkpoint's sampling noise shrinks). Latency is still lower
+with the index at every camera and scale tested, even where the index
+reads more pages -- it still JSON-deserializes far fewer rows on average
+than a full scan touches, so the page-count crossover is a page-I/O
+finding specifically, not a wall-clock one.
 
 ## Page / node organization
 
