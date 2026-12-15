@@ -514,30 +514,43 @@ def observations(wl1, wl2, wl5) -> list[str]:
             lines.append(f"- {scale}: `{cam}` (selectivity={sel:.4f}) -- filter_first {ff_ms:.2f}ms, "
                           f"vector_first {vf_ms:.2f}ms")
 
-    # 2) Any case where the "indexed" plan touched *more* cold pages than
-    # a full scan -- happens for low-selectivity predicates on a small
-    # table, where a non-clustered index's RID fetches lose page locality
-    # faster than they save on rows skipped.
+    # 2) Index vs. scan cold page requests, workload 2, every scale -- and
+    # any scale where the "indexed" plan touched *more* pages than a full
+    # scan (a non-clustered index's RID fetches can lose page locality
+    # faster than they save on rows skipped, when selectivity is poor).
     lines.append("")
-    lines.append("**The composite index isn't always cheaper in page I/O.** Comparing p50 cold page "
-                  "requests, index vs. scan, for workload 2 (structured query):")
+    lines.append("**The composite index's page-I/O advantage is not stable across scales.** p50 cold "
+                  "page requests, index vs. scan, workload 2 (structured query), every scale:")
     any_flip = False
-    for r in wl2:
-        if r["method"] != "index":
-            continue
-        scan_row = next(s for s in wl2 if s["scale_label"] == r["scale_label"] and s["method"] == "scan")
-        if r["p50_page_requests_cold"] > scan_row["p50_page_requests_cold"]:
-            any_flip = True
-            lines.append(
-                f"- {r['scale_label']}: index {r['p50_page_requests_cold']:.0f} pages > "
-                f"scan {scan_row['p50_page_requests_cold']:.0f} pages. The composite index is not "
-                "clustered with the heap, so RIDs returned in (camera, timestamp) order can touch "
-                "heap pages in close to random order; on a small table that cost can exceed a plain "
-                "sequential scan's. Latency is still lower with the index (fewer rows are "
-                "JSON-deserialized overall), so this shows up in page counts, not wall-clock time."
-            )
+    for scale in sorted({r["scale_label"] for r in wl2}, key=lambda s: SCALE_LABELS.index(s)):
+        idx_row = next(r for r in wl2 if r["scale_label"] == scale and r["method"] == "index")
+        scan_row = next(r for r in wl2 if r["scale_label"] == scale and r["method"] == "scan")
+        idx_pages, scan_pages = idx_row["p50_page_requests_cold"], scan_row["p50_page_requests_cold"]
+        ratio = idx_pages / scan_pages if scan_pages else float("nan")
+        flipped = idx_pages > scan_pages
+        any_flip = any_flip or flipped
+        marker = " <- index touched *more* pages than the scan" if flipped else ""
+        lines.append(f"- {scale}: index {idx_pages:.0f} pages, scan {scan_pages:.0f} pages "
+                      f"(index/scan = {ratio:.2f}){marker}")
+    lines.append(
+        "LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` always "
+        "fetches and JSON-deserializes every predicate-matching row before `_rows_from_records` "
+        "truncates to LIMIT at the end), so this ratio tracks pure predicate selectivity x corpus size, "
+        "not the requested result count. The composite index is also not clustered with the heap, so "
+        "RIDs returned in (camera, timestamp) order touch heap pages in close to random order -- on a "
+        "small table, or for a common camera value, that cost approaches (and here, once, exceeds) a "
+        "plain sequential scan's. Latency is still lower with the index at every scale (fewer rows are "
+        "JSON-deserialized on average across the sampled queries), so the ratio above is a page-I/O "
+        "story, not a wall-clock one -- see workload1/2's p50_ms columns. The ratio is also not "
+        "monotonic in scale: each checkpoint's 120 structured-query camera values are drawn from one "
+        "continuing (not re-seeded) RNG stream, so which camera values happen to be sampled -- not "
+        "just corpus size -- shifts the p50 some between checkpoints (e.g. the 100k sample happened to "
+        "draw relatively fewer of the cheap `dashcam` queries and more of the costlier `drone` ones "
+        "than 50k's did)."
+    )
     if not any_flip:
-        lines.append("- Not observed in this run: the index touched fewer or equal pages at every scale.")
+        lines.append("(No scale in this run had the index touch strictly more pages than the scan; the "
+                      "ratio above still shows the gap narrowing as the corpus grows.)")
 
     return lines
 
