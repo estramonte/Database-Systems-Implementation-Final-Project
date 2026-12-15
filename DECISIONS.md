@@ -179,6 +179,41 @@ AND-combined timestamp bound it can extract from the WHERE clause
 predicate against the fetched rows regardless -- so an imprecise bound
 can only cost extra work, never a wrong answer.
 
+## Workload 2 query generation: fixed query set per scale
+
+**Choice:** `workload_structured_query` draws its 120 `(camera,
+timestamp)` queries from its own fixed, scale-independent seed
+(`np.random.default_rng(20261215)` local to that function), so the exact
+same 120 queries run at every scale checkpoint.
+
+**Alternative considered (and originally shipped):** drawing queries from
+a single RNG shared across the whole benchmark run, continuing to
+advance as checkpoints progressed.
+
+**Tradeoff:** the shared-RNG version confounded two effects in one
+number: corpus growth, and which camera values happened to get sampled
+at each checkpoint (sampling is intentionally uniform over the 5 camera
+values, not weighted by true frequency, so rare cameras like `spycam`
+are still testable at all -- see "Required Workloads" -- which means a
+120-query sample's realized mix of selectivities varies run to run).
+Rerunning workload 2 alone with a fixed query set
+(`results/workload2_structured_query.csv`) removed that confound and
+surfaced a different, more fundamental result: this fixed sample's mix
+(`tablet`=30, `phone`=28, `drone`=25, `dashcam`=21, `spycam`=16 -- see
+`scripts/benchmark.py:observations`, which recomputes this same seeded
+draw) leans toward the two least selective cameras, and with that mix
+the composite index touches *more* cold pages than a full scan at every
+scale (index/scan ratio 1.64 at 7k, rising to 2.20 at 100k) -- latency is
+still lower with the index throughout (fewer rows are JSON-deserialized
+on average), so this is purely a page-I/O finding. The lesson: an
+aggregate statistic over a selectivity-heterogeneous query mix is driven
+as much by which cameras got sampled as by corpus size, whether or not
+the query set is held fixed across scales. Workload 5's per-camera
+breakdown (one selectivity at a time) remains the reliable way to see
+cost vs. selectivity cleanly; workload 2's single aggregate number does
+not, and shouldn't be read as "the" index-vs-scan comparison in
+isolation.
+
 ## Page / node organization
 
 **Choice:** one B+ tree node per 4KB page (matching the catalog's page
