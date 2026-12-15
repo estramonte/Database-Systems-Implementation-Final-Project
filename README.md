@@ -1,0 +1,149 @@
+# Multimodal Database Engine
+
+A small database engine for image and audio objects: a hand-written
+storage layer (4KB slotted-page heap file + LRU buffer pool), a
+hand-written disk-backed B+ tree, exact and approximate (hnswlib) vector
+search, and a hand-written query language with a cost-based planner. No
+SQL, no transactions, no GUI -- see `DECISIONS.md` for every design
+tradeoff and `CPSC513_Final_Project.pdf` for the assignment this
+implements.
+
+Video is explicitly out of scope: `FIND VIDEO` parses but returns a clear
+"not supported" error (see `mmdb/query/planner.py`).
+
+## Setup (fresh macOS, Apple Silicon)
+
+```bash
+git clone <this repo>
+cd Database-Systems-Implementation-Final-Project
+
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+```
+
+## One command: download, ingest, and benchmark
+
+```bash
+python scripts/benchmark.py
+```
+
+This downloads CIFAR-10 and ESC-50 (if not already present under
+`data/`), ingests the real media, grows the catalog with synthetic image
+records up to 25k/50k/100k objects, builds both ANN configurations at
+every scale checkpoint, runs the five required workloads, and writes
+everything to `results/` (CSVs, plots, `results/summary.md`,
+`results/environment.json`). It is safe to re-run; each step skips work
+that's already done. Expect this to take significant wall-clock time
+(image embedding on CPU and a full 100k-object ANN build are the slow
+parts) -- see `results/summary.md` for the measured durations from the
+last run.
+
+To just download and ingest without benchmarking:
+
+```bash
+python scripts/download_data.py          # CIFAR-10 + ESC-50, holds out query files
+python scripts/ingest.py --target 25000  # real data, then synthetic images up to 25k total
+```
+
+Omit `--target` to ingest only the real media (~7k objects).
+
+## Interactive use
+
+```bash
+python -m mmdb
+```
+
+```
+mmdb -- multimodal database engine. Type .help for commands, .exit to quit.
+db> GET 513
+db> FIND IMAGE WHERE camera = 'drone' LIMIT 10
+db> FIND IMAGE SIMILAR TO 'query.jpg' LIMIT 5
+db> FIND AUDIO SIMILAR TO 'sample.wav' LIMIT 5
+db> FIND IMAGE WHERE camera = 'drone' SIMILAR TO 'query.jpg' LIMIT 10
+db> EXPLAIN FIND IMAGE WHERE camera = 'drone' SIMILAR TO 'query.jpg' LIMIT 10
+db> .set strategy filter_first
+db> .set ann B
+db> DELETE 513
+db> .exit
+```
+
+After every query the CLI prints the chosen plan (and why), latency
+(excluding query-embedding time, which is shown separately), candidates
+examined, and buffer-pool page requests.
+
+## Query language
+
+```
+query      := GET int | DELETE int
+            | FIND media_type [WHERE pred (AND pred)*] [SIMILAR TO target] [LIMIT int]
+media_type := IMAGE | AUDIO | VIDEO      -- VIDEO parses, but execution rejects it
+pred       := field (= | != | < | <= | > | >=) literal
+target     := 'file path' | #object_id
+literal    := 'string' | 'YYYY-MM-DD' | number
+```
+
+Default `LIMIT` is 10. Dates are written as a quoted `'YYYY-MM-DD'`
+string; `timestamp` is the only field interpreted as a date. Bad input
+(malformed syntax, an unsupported `.set strategy` for the query's shape,
+`FIND VIDEO`) always produces a one-line error, never a traceback.
+
+### Representative queries
+
+```
+GET 513
+DELETE 513
+FIND IMAGE WHERE camera = 'drone' LIMIT 20
+FIND AUDIO WHERE duration < 30 LIMIT 10
+FIND IMAGE SIMILAR TO 'query.jpg' LIMIT 10
+FIND AUDIO SIMILAR TO 'sample.wav' LIMIT 5
+FIND AUDIO WHERE speaker = 'unknown' AND timestamp >= '2026-01-01' SIMILAR TO 'sample.wav' LIMIT 5
+FIND IMAGE WHERE camera = 'drone' SIMILAR TO 'query.jpg' LIMIT 10
+FIND VIDEO WHERE duration < 60 SIMILAR TO 'example.mp4' LIMIT 20   -- "not supported" error
+```
+
+## Sample configuration
+
+Everything tunable lives in `mmdb/config.py`: buffer pool capacity
+(`DEFAULT_BUFFER_POOL_CAPACITY`, default 800 pages), embedding
+dimensions, the composite-index camera field width, and the hybrid
+planner's selectivity threshold (`HYBRID_SELECTIVITY_THRESHOLD`, replaced
+with the Stage 5-measured crossover point -- see `DECISIONS.md`). At
+runtime, `.set strategy` and `.set ann` (in the CLI) or `Engine.strategy`
+/ `Engine.active_ann_config` (programmatically) override the planner's
+automatic choice.
+
+## Project layout
+
+```
+mmdb/
+  storage/     4KB slotted pages, buffer pool, heap file, vector store
+  btree/       disk-backed B+ tree + catalog-aware index wrappers
+  embeddings/  CLIP (image) / MFCC (audio) embedder interface
+  vectorsearch/  exact cosine top-k + hnswlib wrapper
+  query/       lexer, parser, planner, executor, runner
+  catalog.py   ties storage + embeddings + indexes together
+  engine.py    wires the catalog, both B+ trees, and ANN indexes together
+  __main__.py  `python -m mmdb` CLI
+scripts/
+  download_data.py   fetch + split CIFAR-10 / ESC-50
+  ingest.py          real ingestion + synthetic image scaling
+  benchmark.py       Stage 5 evaluation -> results/
+tests/         pytest suite (parser, storage, B+ tree, vector search,
+               full-plan-vs-brute-force, CLI)
+results/       generated by benchmark.py: CSVs, plots, summary.md
+```
+
+## Tests
+
+```bash
+python -m pytest tests/ -q
+```
+
+Covers: slotted-page/buffer-pool/heap-file round trips; randomized B+
+tree insert/delete/range operations checked against a plain sorted list
+(including forced multi-level splits and a persist-and-reload check);
+exact and ANN vector search correctness/recall; every query-language
+parser case; and, for every physical plan (scan, index, exact, ANN,
+filter-first, vector-first), an end-to-end check against a brute-force
+reference.
