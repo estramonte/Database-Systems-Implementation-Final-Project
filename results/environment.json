@@ -1,0 +1,12 @@
+{
+  "platform": "macOS-14.4.1-arm64-arm-64bit",
+  "processor": "arm",
+  "python_version": "3.12.6",
+  "cpu_count": 8,
+  "total_memory_bytes": 8589934592,
+  "numpy_version": "1.26.4",
+  "hnswlib_version": "unknown",
+  "librosa_version": "0.10.2.post1",
+  "sentence_transformers_version": "3.0.1",
+  "torch_version": "2.15.0"
+}

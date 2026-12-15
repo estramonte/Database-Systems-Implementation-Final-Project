@@ -227,11 +227,24 @@ on absolute candidate count rather than selectivity fraction.
 
 **Tradeoff:** a fixed strategy is simpler but is exactly the kind of
 "guessing" the spec says not to do -- the threshold instead comes from
-where `results/workload5_hybrid.csv` shows the two strategies' latency
-curves cross as a function of camera selectivity (see
-`results/summary.md` and the report for the measured value, which
-replaces the `HYBRID_SELECTIVITY_THRESHOLD = 0.15` placeholder in
-`mmdb/config.py`). Range predicates aren't represented in the per-value
+`results/workload5_hybrid.csv` / `results/workload5_hybrid.png`, which
+test every camera value (selectivity from ~0.08% to ~50%) at all four
+scale checkpoints. At 25k/50k/100k objects, filter-first beats
+vector-first at `camera='dashcam'` (~1% selectivity: e.g. at 100k,
+14.5ms vs. 43.5ms) and loses to it at `camera='drone'` (~10%: 135.5ms
+vs. 11.7ms) -- consistently, at every one of those three scales.
+`HYBRID_SELECTIVITY_THRESHOLD = 0.05` (`mmdb/config.py`) sits between
+those two measured points. Only at the smallest checkpoint (~7k, real
+data only) does the crossover sit higher (filter-first still edges out
+vector-first at `drone`, 3.1ms vs. 3.5ms -- a difference small enough
+that the 0.05 threshold's misclassification there costs almost nothing).
+The crossover point itself is not constant: it moves to *lower*
+selectivity as the corpus grows, because filter-first's cost scales with
+the absolute number of surviving candidates (selectivity x corpus size)
+while vector-first's ANN-then-filter cost does not grow nearly as fast
+with corpus size for a fixed selectivity -- so a single global threshold
+is a simplification that favors the larger, more realistic scales over
+the smallest one. Range predicates aren't represented in the per-value
 counts, so they don't narrow the selectivity estimate -- documented
 simplification; this only affects which plan gets *picked*, since every
 plan re-checks every predicate on its output regardless.

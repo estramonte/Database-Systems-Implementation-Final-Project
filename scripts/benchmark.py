@@ -20,7 +20,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-from mmdb.config import DATA_DIR, MEDIA_TYPE_AUDIO, MEDIA_TYPE_IMAGE, RESULTS_DIR
+from mmdb.config import (
+    DATA_DIR, HYBRID_SELECTIVITY_THRESHOLD, MEDIA_TYPE_AUDIO, MEDIA_TYPE_IMAGE, RESULTS_DIR,
+)
 from mmdb.engine import Engine
 from mmdb.query.ast import FindQuery, Predicate, SimilarToFile
 from mmdb.query.planner import plan_find
@@ -294,7 +296,7 @@ def workload_hybrid(engine: Engine, scale_label: str, files: list[str], cache: d
 # -- environment info ----------------------------------------------------------
 
 def collect_environment() -> dict:
-    import hnswlib
+    import importlib.metadata
     import librosa
     import sentence_transformers
     import torch
@@ -305,7 +307,7 @@ def collect_environment() -> dict:
         "cpu_count": os.cpu_count(),
         "total_memory_bytes": psutil.virtual_memory().total,
         "numpy_version": np.__version__,
-        "hnswlib_version": getattr(hnswlib, "__version__", "unknown"),
+        "hnswlib_version": importlib.metadata.version("hnswlib"),
         "librosa_version": librosa.__version__,
         "sentence_transformers_version": sentence_transformers.__version__,
         "torch_version": torch.__version__,
@@ -405,15 +407,25 @@ def make_plots(wl1, wl2, wl4, wl5) -> None:
     fig.savefig(os.path.join(RESULTS_DIR, "workload4_recall.png"))
     plt.close(fig)
 
-    fig, ax = plt.subplots(figsize=(6, 4))
-    for strategy in ["filter_first", "vector_first"]:
-        rows = sorted([r for r in wl5 if r["strategy"] == strategy], key=lambda r: r["selectivity"])
-        ax.plot([r["selectivity"] for r in rows], [r["p50_ms"] for r in rows], marker="o", label=strategy)
+    fig, ax = plt.subplots(figsize=(7, 5))
+    scales_present = sorted({r["scale_label"] for r in wl5}, key=lambda s: SCALE_LABELS.index(s))
+    colors = plt.cm.viridis(np.linspace(0, 0.85, len(scales_present)))
+    for scale_label, color in zip(scales_present, colors):
+        for strategy, linestyle in [("filter_first", "-"), ("vector_first", "--")]:
+            rows = sorted(
+                [r for r in wl5 if r["strategy"] == strategy and r["scale_label"] == scale_label],
+                key=lambda r: r["selectivity"],
+            )
+            ax.plot([r["selectivity"] for r in rows], [r["p50_ms"] for r in rows], marker="o",
+                    linestyle=linestyle, color=color, label=f"{scale_label} {strategy}")
+    ax.axvline(HYBRID_SELECTIVITY_THRESHOLD, color="gray", linestyle=":",
+               label=f"planner threshold ({HYBRID_SELECTIVITY_THRESHOLD})")
     ax.set_xscale("log")
-    ax.set_title("Workload 5: hybrid strategy latency vs. camera selectivity")
+    ax.set_yscale("log")
+    ax.set_title("Workload 5: hybrid strategy p50 latency vs. camera selectivity\n(solid = filter-first, dashed = vector-first, one color per scale)")
     ax.set_xlabel("selectivity (fraction of images matching camera)")
-    ax.set_ylabel("p50 latency (ms)")
-    ax.legend()
+    ax.set_ylabel("p50 latency (ms, log scale)")
+    ax.legend(fontsize=7, loc="upper center", ncol=3)
     fig.tight_layout()
     fig.savefig(os.path.join(RESULTS_DIR, "workload5_hybrid.png"))
     plt.close(fig)
@@ -468,8 +480,66 @@ def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
     lines.append("See `results/workload5_hybrid.png` for the filter-first/vector-first crossover and "
                   "`results/workload4_recall.png` for ANN recall across scales.")
 
+    lines += observations(wl1, wl2, wl5)
+
     with open(os.path.join(RESULTS_DIR, "summary.md"), "w") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def observations(wl1, wl2, wl5) -> list[str]:
+    """Numbers here are pulled straight from wl1/wl2/wl5 (already measured
+    by the workload functions above) -- this just calls out two findings
+    that are easy to miss by eyeballing the full tables."""
+    lines = ["", "## Observations"]
+
+    # 1) The filter-first/vector-first crossover camera, per scale.
+    lines.append("")
+    lines.append("**The hybrid crossover point moves as the corpus grows.** For each scale, the "
+                  "lowest-selectivity camera where vector-first's p50 beats filter-first's p50:")
+    for scale in sorted({r["scale_label"] for r in wl5}, key=lambda s: SCALE_LABELS.index(s)):
+        by_camera = sorted(
+            [r["camera"] for r in wl5 if r["scale_label"] == scale and r["strategy"] == "filter_first"],
+            key=lambda cam: next(r["selectivity"] for r in wl5 if r["scale_label"] == scale
+                                  and r["strategy"] == "filter_first" and r["camera"] == cam),
+        )
+        crossover_camera = None
+        for cam in by_camera:
+            ff = next(r for r in wl5 if r["scale_label"] == scale and r["strategy"] == "filter_first" and r["camera"] == cam)
+            vf = next(r for r in wl5 if r["scale_label"] == scale and r["strategy"] == "vector_first" and r["camera"] == cam)
+            if vf["p50_ms"] < ff["p50_ms"]:
+                crossover_camera = (cam, ff["selectivity"], ff["p50_ms"], vf["p50_ms"])
+                break
+        if crossover_camera:
+            cam, sel, ff_ms, vf_ms = crossover_camera
+            lines.append(f"- {scale}: `{cam}` (selectivity={sel:.4f}) -- filter_first {ff_ms:.2f}ms, "
+                          f"vector_first {vf_ms:.2f}ms")
+
+    # 2) Any case where the "indexed" plan touched *more* cold pages than
+    # a full scan -- happens for low-selectivity predicates on a small
+    # table, where a non-clustered index's RID fetches lose page locality
+    # faster than they save on rows skipped.
+    lines.append("")
+    lines.append("**The composite index isn't always cheaper in page I/O.** Comparing p50 cold page "
+                  "requests, index vs. scan, for workload 2 (structured query):")
+    any_flip = False
+    for r in wl2:
+        if r["method"] != "index":
+            continue
+        scan_row = next(s for s in wl2 if s["scale_label"] == r["scale_label"] and s["method"] == "scan")
+        if r["p50_page_requests_cold"] > scan_row["p50_page_requests_cold"]:
+            any_flip = True
+            lines.append(
+                f"- {r['scale_label']}: index {r['p50_page_requests_cold']:.0f} pages > "
+                f"scan {scan_row['p50_page_requests_cold']:.0f} pages. The composite index is not "
+                "clustered with the heap, so RIDs returned in (camera, timestamp) order can touch "
+                "heap pages in close to random order; on a small table that cost can exceed a plain "
+                "sequential scan's. Latency is still lower with the index (fewer rows are "
+                "JSON-deserialized overall), so this shows up in page counts, not wall-clock time."
+            )
+    if not any_flip:
+        lines.append("- Not observed in this run: the index touched fewer or equal pages at every scale.")
+
+    return lines
 
 
 if __name__ == "__main__":

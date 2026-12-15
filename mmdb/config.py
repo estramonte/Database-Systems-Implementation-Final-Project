@@ -28,7 +28,9 @@ AUDIO_EMBEDDING_DIM = 80  # 40 MFCCs: mean + std
 CAMERA_FIELD_WIDTH = 16  # bytes, fixed-width ascii field for the composite index
 
 # Selectivity below which the hybrid planner picks filter-first over
-# vector-first (ANN). Placeholder until Stage 5's hybrid-query benchmark
-# measures the real crossover point -- see DECISIONS.md and
-# results/hybrid_crossover.csv for the measured replacement.
-HYBRID_SELECTIVITY_THRESHOLD = 0.15
+# vector-first (ANN). Measured in results/workload5_hybrid.csv: at every
+# scale checkpoint (25k/50k/100k objects) filter-first wins at ~1%
+# selectivity (camera='dashcam') and vector-first wins at ~10%
+# (camera='drone'); 0.05 sits between those two measured points. See
+# DECISIONS.md ("Filter-first vs. vector-first hybrid execution").
+HYBRID_SELECTIVITY_THRESHOLD = 0.05
