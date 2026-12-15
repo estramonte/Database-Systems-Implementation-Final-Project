@@ -16,8 +16,10 @@ payload.
 (the PDF's "database storage" option), keeping only large files external.
 
 **Tradeoff:** inlining avoids a second file-open per object retrieved, but
-CIFAR images (~1-3KB) and 5s audio clips (~100-200KB) are heterogeneous
-enough in size that inlining the larger ones would blow up heap page
+CIFAR images (~0.6-2.8KB; measured, `data/media/image/*`) and 5s audio
+clips (a constant ~431KB -- uncompressed 44.1kHz/16-bit mono WAV; measured,
+`data/media/audio/*`) are heterogeneous enough in size that inlining the
+larger ones would blow up heap page
 occupancy and complicate the slotted-page free-space math (a payload
 bigger than one page needs spanning records, which we'd rather not build).
 Keeping payloads as plain files is simpler, matches how real systems treat
@@ -67,9 +69,16 @@ to disk).
 another of frames, but a single shared pool is what makes "page requests"
 a single, comparable number across physical plans (full scan vs. indexed
 lookup vs. hybrid) -- which is exactly what Stage 5 needs to compare. The
-cost is that a large catalog scan can evict B+ tree pages (and vice
-versa); we accept that because our object counts (≤100k) keep the working
-set small relative to the pool's default 800-page (~3.2MB) capacity.
+cost is real, not hypothetical: measured directly at 100k objects, the
+catalog heap alone is 2,963 pages (`data/catalog/catalog.heap`, 12.1MB)
+and the two B+ trees add another 1,719 (685 + 1,034 pages;
+`data/indexes/object_id.btree`, `camera_timestamp.btree`) -- a combined working set of
+~4,682 pages, almost 6x the pool's default 800-page (~3.2MB) capacity, not
+smaller than it. A full scan or a low-selectivity index lookup evicts the
+other access method's pages well before finishing; the Stage 5 benchmark's
+`clear()`-before-each-query cold measurement (`scripts/benchmark.py:
+run_planned_cold`) is what isolates one plan's own page cost from that
+competition, not something the default capacity sidesteps.
 
 ## Whole-object vs. windowed audio indexing
 
@@ -150,10 +159,21 @@ all, and workload 2's example query (`camera = 'drone' AND timestamp >=
 ...`) wants exactly that range capability. Reusing one B+ tree
 implementation for both indexes (rather than building a hash index too)
 keeps the amount of from-scratch storage code smaller, at the cost of
-object_id lookups being O(log n) instead of O(1) -- acceptable at this
-project's scale (≤100k keys, tree height stays at 2-3 even with the
-small B+ tree order forced is far smaller for the real page-derived
-order). The composite index narrows its range scan using the *tightest*
+object_id lookups being O(log n) instead of O(1) -- in practice a flat,
+small constant at this project's scale. Directly inspecting the on-disk
+`object_id` tree at 100k objects: 3 node levels (1 root, 3 internal, 680
+leaves), leaves averaging 147.1/292 keys (50.4% full, because sequential
+`object_id` insertion always splits the rightmost leaf roughly down the
+middle rather than packing it full first). That matches the measured
+point-lookup cost directly: a `GET` by index costs 4 cold page requests
+(header + root + leaf + the heap page) at 7k/25k/50k and 5 at 100k
+(`results/workload1_point_lookup.csv`, method=index) -- consistent with
+~340 leaves fitting under a single root at 50k (a root can hold up to
+341 children), so the extra internal level only appears once the leaf
+count passes that threshold, somewhere between 50k and 100k objects
+(reasoned from the 100k structure and the measured page counts, not from
+a directly-inspected 50k snapshot, since the on-disk tree has since grown
+past it). The composite index narrows its range scan using the *tightest*
 AND-combined timestamp bound it can extract from the WHERE clause
 (`mmdb/query/executor.py:_extract_timestamp_bounds`), then re-checks every
 predicate against the fetched rows regardless -- so an imprecise bound
@@ -225,9 +245,10 @@ overrides this for direct A/B comparison.
 **Alternative considered:** always run one fixed strategy; or pick based
 on absolute candidate count rather than selectivity fraction.
 
-**Tradeoff:** a fixed strategy is simpler but is exactly the kind of
-"guessing" the spec says not to do -- the threshold instead comes from
-`results/workload5_hybrid.csv` / `results/workload5_hybrid.png`, which
+**Tradeoff:** a fixed strategy is simpler, but picking one without
+measurement is exactly the guessing we want to avoid -- the threshold
+instead comes from `results/workload5_hybrid.csv` /
+`results/workload5_hybrid.png`, which
 test every camera value (selectivity from ~0.08% to ~50%) at all four
 scale checkpoints. At 25k/50k/100k objects, filter-first beats
 vector-first at `camera='dashcam'` (~1% selectivity: e.g. at 100k,
@@ -238,13 +259,39 @@ those two measured points. Only at the smallest checkpoint (~7k, real
 data only) does the crossover sit higher (filter-first still edges out
 vector-first at `drone`, 3.1ms vs. 3.5ms -- a difference small enough
 that the 0.05 threshold's misclassification there costs almost nothing).
-The crossover point itself is not constant: it moves to *lower*
-selectivity as the corpus grows, because filter-first's cost scales with
-the absolute number of surviving candidates (selectivity x corpus size)
-while vector-first's ANN-then-filter cost does not grow nearly as fast
-with corpus size for a fixed selectivity -- so a single global threshold
-is a simplification that favors the larger, more realistic scales over
-the smallest one. Range predicates aren't represented in the per-value
+
+Because only 5 discrete camera selectivities were measured per scale,
+this experiment *brackets* the crossover between `dashcam` (~1%) and
+`drone` (~10%) at every scale with 25k+ objects -- it does not pin down
+an exact value, and 0.05 is simply a point inside that bracket, not the
+measured crossover itself.
+
+**Why the crossover happens where it does:** measuring microseconds per
+row actually processed (latency / candidates examined) isolates the
+mechanism. The exact vector scan (`results/workload3_exact_similarity.csv`)
+costs ~0.30-0.46us per row (mean 0.39us) at every scale, since it is one
+vectorized numpy dot product over the whole live matrix with no per-row
+Python work. Filter-first costs roughly 25x more per surviving row --
+~5.8-16.2us, median 10.0us (computed as p50 latency / (selectivity x
+image_count) from `results/workload5_hybrid.csv` and
+`results/dataset_stats.csv`, excluding the tiny-N `spycam` cases where fixed
+per-query overhead dominates the estimate rather than per-row cost) --
+because each surviving row also pays a B+ tree RID fetch plus a heap
+read plus a JSON deserialize (`mmdb/query/executor.py:
+_metadata_candidates`), not just a dot product. Vector-first largely
+avoids paying that per-row materialization cost for rows it never has to
+look at: it fetches and checks candidates in ANN-similarity order only
+until k survive the filter, rather than materializing every matching row
+up front (reasoned from `run_vector_first` in `mmdb/query/executor.py`
+-- this mechanism itself was not separately instrumented/measured). That
+difference is also why the crossover moves with scale (previous
+paragraph): filter-first's total cost scales with the *absolute number*
+of surviving rows (selectivity x corpus size) at ~10us each, while
+vector-first's scales with how many ANN-ranked candidates it takes to
+find k matches, which does not grow nearly as fast with corpus size at
+fixed selectivity -- so a single global threshold is a simplification
+that favors the larger, more realistic scales over the smallest one.
+Range predicates aren't represented in the per-value
 counts, so they don't narrow the selectivity estimate -- documented
 simplification; this only affects which plan gets *picked*, since every
 plan re-checks every predicate on its output regardless.

@@ -5,8 +5,7 @@ storage layer (4KB slotted-page heap file + LRU buffer pool), a
 hand-written disk-backed B+ tree, exact and approximate (hnswlib) vector
 search, and a hand-written query language with a cost-based planner. No
 SQL, no transactions, no GUI -- see `DECISIONS.md` for every design
-tradeoff and `CPSC513_Final_Project.pdf` for the assignment this
-implements.
+tradeoff.
 
 Video is explicitly out of scope: `FIND VIDEO` parses but returns a clear
 "not supported" error (see `mmdb/query/planner.py`).
