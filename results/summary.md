@@ -68,26 +68,65 @@ Generated entirely by `scripts/benchmark.py`; see `results/*.csv` for raw number
 | 100k | filter_first (camera=phone) | 591.895 | 750.262 | 1.000 | selectivity=0.4968, 0.0% returned <k |
 | 100k | vector_first (camera=phone) | 4.807 | 11.418 | 1.000 | selectivity=0.4968, 0.0% returned <k |
 
-## Workload 1 & 2: indexed vs. full scan
+## Workload 1: indexed vs. full scan (point lookup)
 
-| scale | workload | method | p50 (ms) | p95 (ms) | p50 cold page requests |
-|---|---|---|---|---|---|
-| 7k | point lookup | index | 0.058 | 0.061 | 4.0 |
-| 7k | point lookup | scan | 7.296 | 15.959 | 62.0 |
-| 25k | point lookup | index | 0.103 | 0.350 | 4.0 |
-| 25k | point lookup | scan | 52.476 | 86.036 | 455.0 |
-| 50k | point lookup | index | 0.182 | 0.334 | 4.0 |
-| 50k | point lookup | scan | 106.277 | 184.726 | 851.0 |
-| 100k | point lookup | index | 0.238 | 0.292 | 5.0 |
-| 100k | point lookup | scan | 175.951 | 345.008 | 1432.0 |
-| 7k | structured query | index | 2.289 | 12.181 | 346.0 |
-| 7k | structured query | scan | 26.814 | 33.719 | 211.0 |
-| 25k | structured query | index | 8.286 | 58.549 | 1534.0 |
-| 25k | structured query | scan | 101.711 | 104.547 | 750.0 |
-| 50k | structured query | index | 24.786 | 166.120 | 3186.0 |
-| 50k | structured query | scan | 211.652 | 222.457 | 1487.0 |
-| 100k | structured query | index | 56.752 | 367.811 | 6528.0 |
-| 100k | structured query | scan | 428.262 | 518.666 | 2963.0 |
+| scale | method | p50 (ms) | p95 (ms) | p50 cold page requests |
+|---|---|---|---|---|
+| 7k | index | 0.058 | 0.061 | 4.0 |
+| 7k | scan | 7.296 | 15.959 | 62.0 |
+| 25k | index | 0.103 | 0.350 | 4.0 |
+| 25k | scan | 52.476 | 86.036 | 455.0 |
+| 50k | index | 0.182 | 0.334 | 4.0 |
+| 50k | scan | 106.277 | 184.726 | 851.0 |
+| 100k | index | 0.238 | 0.292 | 5.0 |
+| 100k | scan | 175.951 | 345.008 | 1432.0 |
+
+## Workload 2: indexed vs. full scan, per camera (structured query)
+
+Same 100 fixed timestamp thresholds reused for every camera and at every scale -- only camera (selectivity) and corpus size vary.
+
+| scale | camera | selectivity | method | p50 (ms) | p95 (ms) | p50 cold page requests |
+|---|---|---|---|---|---|---|
+| 7k | spycam | 0.0008 | index | 0.055 | 0.070 | 5.0 |
+| 7k | spycam | 0.0008 | scan | 26.257 | 27.472 | 211.0 |
+| 7k | dashcam | 0.0137 | index | 0.216 | 0.400 | 33.0 |
+| 7k | dashcam | 0.0137 | scan | 26.318 | 27.210 | 211.0 |
+| 7k | drone | 0.1105 | index | 1.413 | 2.800 | 261.0 |
+| 7k | drone | 0.1105 | scan | 26.500 | 26.781 | 211.0 |
+| 7k | tablet | 0.3709 | index | 4.773 | 9.209 | 907.0 |
+| 7k | tablet | 0.3709 | scan | 26.881 | 27.210 | 211.0 |
+| 7k | phone | 0.5041 | index | 6.237 | 12.789 | 1193.0 |
+| 7k | phone | 0.5041 | scan | 26.990 | 27.356 | 211.0 |
+| 25k | spycam | 0.0007 | index | 0.117 | 0.153 | 13.0 |
+| 25k | spycam | 0.0007 | scan | 101.450 | 115.454 | 750.0 |
+| 25k | dashcam | 0.0113 | index | 0.752 | 1.447 | 124.0 |
+| 25k | dashcam | 0.0113 | scan | 100.544 | 102.522 | 750.0 |
+| 25k | drone | 0.1011 | index | 6.019 | 12.032 | 1132.0 |
+| 25k | drone | 0.1011 | scan | 100.848 | 101.698 | 750.0 |
+| 25k | tablet | 0.3872 | index | 24.210 | 49.517 | 4350.0 |
+| 25k | tablet | 0.3872 | scan | 103.033 | 105.986 | 750.0 |
+| 25k | phone | 0.4997 | index | 31.147 | 122.878 | 5536.0 |
+| 25k | phone | 0.4997 | scan | 104.094 | 109.749 | 750.0 |
+| 50k | spycam | 0.0009 | index | 0.197 | 0.280 | 27.0 |
+| 50k | spycam | 0.0009 | scan | 209.138 | 213.382 | 1487.0 |
+| 50k | dashcam | 0.0107 | index | 1.348 | 2.762 | 239.0 |
+| 50k | dashcam | 0.0107 | scan | 210.256 | 214.116 | 1487.0 |
+| 50k | drone | 0.1010 | index | 16.312 | 33.551 | 2366.0 |
+| 50k | drone | 0.1010 | scan | 211.484 | 221.827 | 1487.0 |
+| 50k | tablet | 0.3909 | index | 70.050 | 184.262 | 9096.0 |
+| 50k | tablet | 0.3909 | scan | 213.640 | 255.540 | 1487.0 |
+| 50k | phone | 0.4966 | index | 84.220 | 230.030 | 11424.0 |
+| 50k | phone | 0.4966 | scan | 217.394 | 309.508 | 1487.0 |
+| 100k | spycam | 0.0009 | index | 0.329 | 0.526 | 49.0 |
+| 100k | spycam | 0.0009 | scan | 426.082 | 435.719 | 2963.0 |
+| 100k | dashcam | 0.0103 | index | 2.629 | 7.294 | 479.0 |
+| 100k | dashcam | 0.0103 | scan | 421.560 | 427.536 | 2963.0 |
+| 100k | drone | 0.1000 | index | 39.661 | 102.754 | 4836.0 |
+| 100k | drone | 0.1000 | scan | 423.576 | 455.773 | 2963.0 |
+| 100k | tablet | 0.3920 | index | 158.431 | 347.892 | 18544.0 |
+| 100k | tablet | 0.3920 | scan | 430.700 | 527.643 | 2963.0 |
+| 100k | phone | 0.4968 | index | 197.988 | 443.415 | 23493.0 |
+| 100k | phone | 0.4968 | scan | 433.020 | 542.522 | 2963.0 |
 
 See `results/workload5_hybrid.png` for the filter-first/vector-first crossover and `results/workload4_recall.png` for ANN recall across scales.
 
@@ -99,9 +138,31 @@ See `results/workload5_hybrid.png` for the filter-first/vector-first crossover a
 - 50k: `drone` (selectivity=0.1010) -- filter_first 57.50ms, vector_first 7.39ms
 - 100k: `drone` (selectivity=0.1000) -- filter_first 135.53ms, vector_first 11.69ms
 
-**With one fixed query set reused at every scale, the composite index costs *more* cold pages than a full scan, consistently.** (Earlier versions of this benchmark redrew queries from a shared, continuing RNG at every checkpoint, which confounded corpus growth with a shifting camera mix; `workload_structured_query` now uses its own fixed, scale-independent seed.) p50 cold page requests, index vs. scan, workload 2 (structured query), every scale:
-- 7k: index 346 pages, scan 211 pages (index/scan = 1.64) <- index touched *more* pages than the scan
-- 25k: index 1534 pages, scan 750 pages (index/scan = 2.05) <- index touched *more* pages than the scan
-- 50k: index 3186 pages, scan 1487 pages (index/scan = 2.14) <- index touched *more* pages than the scan
-- 100k: index 6528 pages, scan 2963 pages (index/scan = 2.20) <- index touched *more* pages than the scan
-This fixed 120-query set's camera mix (tablet=30, phone=28, drone=25, dashcam=21, spycam=16) leans toward the two least selective cameras (`tablet`, `phone` are ~39% and ~50% of all images; together they're almost half of these 120 queries), so the aggregate index/scan ratio above is driven by that mix as much as by corpus size -- it is not a universal property of the index, just what this particular fixed sample shows. LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` always fetches and JSON-deserializes every predicate-matching row before `_rows_from_records` truncates to LIMIT at the end), so cost tracks predicate selectivity x corpus size, not the requested result count. The composite index is also not clustered with the heap, so RIDs returned in (camera, timestamp) order touch heap pages in close to random order -- for a common camera value, that approaches (and here, at every scale, exceeds) a plain sequential scan's page cost. Latency is still lower with the index at every scale (`results/workload2_structured_query.csv`'s p50_ms column -- fewer rows are JSON-deserialized on average, even when more *pages* are touched), so this is a page-I/O finding, not a wall-clock one. Workload 5's per-camera breakdown remains the reliable way to see cost vs. selectivity cleanly, since it does not mix selectivities into one aggregate.
+**The composite index reads fewer cold pages than a full scan only below a certain selectivity.** p50 cold page requests, index vs. scan, per camera, workload 2 (structured query), every scale (same fixed timestamp thresholds reused for every camera/scale):
+- 7k, `spycam` (selectivity=0.0008): index 5 pages, scan 211 pages -- index wins
+- 7k, `dashcam` (selectivity=0.0137): index 33 pages, scan 211 pages -- index wins
+- 7k, `drone` (selectivity=0.1105): index 261 pages, scan 211 pages -- scan wins
+- 7k, `tablet` (selectivity=0.3709): index 907 pages, scan 211 pages -- scan wins
+- 7k, `phone` (selectivity=0.5041): index 1193 pages, scan 211 pages -- scan wins
+- 25k, `spycam` (selectivity=0.0007): index 13 pages, scan 750 pages -- index wins
+- 25k, `dashcam` (selectivity=0.0113): index 124 pages, scan 750 pages -- index wins
+- 25k, `drone` (selectivity=0.1011): index 1132 pages, scan 750 pages -- scan wins
+- 25k, `tablet` (selectivity=0.3872): index 4350 pages, scan 750 pages -- scan wins
+- 25k, `phone` (selectivity=0.4997): index 5536 pages, scan 750 pages -- scan wins
+- 50k, `spycam` (selectivity=0.0009): index 27 pages, scan 1487 pages -- index wins
+- 50k, `dashcam` (selectivity=0.0107): index 239 pages, scan 1487 pages -- index wins
+- 50k, `drone` (selectivity=0.1010): index 2366 pages, scan 1487 pages -- scan wins
+- 50k, `tablet` (selectivity=0.3909): index 9096 pages, scan 1487 pages -- scan wins
+- 50k, `phone` (selectivity=0.4966): index 11424 pages, scan 1487 pages -- scan wins
+- 100k, `spycam` (selectivity=0.0009): index 49 pages, scan 2963 pages -- index wins
+- 100k, `dashcam` (selectivity=0.0103): index 479 pages, scan 2963 pages -- index wins
+- 100k, `drone` (selectivity=0.1000): index 4836 pages, scan 2963 pages -- scan wins
+- 100k, `tablet` (selectivity=0.3920): index 18544 pages, scan 2963 pages -- scan wins
+- 100k, `phone` (selectivity=0.4968): index 23493 pages, scan 2963 pages -- scan wins
+
+**Selectivity below which the index reads fewer pages than the scan:** bracketed between the highest-selectivity camera where the index still wins and the lowest-selectivity camera where it doesn't, at each scale:
+- 7k: index wins through `dashcam` (selectivity=0.0137), scan wins from `drone` (selectivity=0.1105) -- crossover bracketed in (0.0137, 0.1105]
+- 25k: index wins through `dashcam` (selectivity=0.0113), scan wins from `drone` (selectivity=0.1011) -- crossover bracketed in (0.0113, 0.1011]
+- 50k: index wins through `dashcam` (selectivity=0.0107), scan wins from `drone` (selectivity=0.1010) -- crossover bracketed in (0.0107, 0.1010]
+- 100k: index wins through `dashcam` (selectivity=0.0103), scan wins from `drone` (selectivity=0.1000) -- crossover bracketed in (0.0103, 0.1000]
+See `results/workload2_page_requests_vs_selectivity.png` for the 100k picture: scan's page cost is flat (it always reads the whole heap regardless of camera), while the index's rises with selectivity and crosses the scan's line within the bracket above. LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` always fetches and JSON-deserializes every predicate-matching row before `_rows_from_records` truncates to LIMIT at the end), so cost tracks predicate selectivity x corpus size, not the requested result count. The composite index is also not clustered with the heap, so RIDs returned in (camera, timestamp) order touch heap pages in close to random order -- above the bracketed selectivity, that cost exceeds a plain sequential scan's. Latency is still lower with the index at every camera and scale tested (`results/workload2_structured_query.csv`'s p50_ms column -- fewer rows are JSON-deserialized on average, even when more *pages* are touched), so this is a page-I/O finding, not a wall-clock one.

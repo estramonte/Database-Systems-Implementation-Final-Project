@@ -13,7 +13,6 @@ import platform
 import shutil
 import sys
 import time
-from collections import Counter
 
 import numpy as np
 import psutil
@@ -39,6 +38,7 @@ from scripts.ingest import (
 SCALE_LABELS = ["7k", "25k", "50k", "100k"]
 SCALE_TARGETS = [None, 25_000, 50_000, 100_000]
 N_QUERIES = 120
+N_QUERIES_PER_CAMERA = 100
 WARMUP = 1
 K = 10
 
@@ -195,31 +195,38 @@ def workload_point_lookup(engine: Engine, scale_label: str, live_ids: list[int])
 
 # -- workload 2: structured metadata query -----------------------------------
 
-def workload_structured_query(engine: Engine, scale_label: str) -> list[dict]:
-    """One fixed query set, independent of `scale_label` and of any
-    shared/continuing RNG stream: the same 120 (camera, threshold) pairs
-    run at every checkpoint, so differences across scales reflect corpus
-    growth alone, not which camera values happened to get sampled (see
-    DECISIONS.md, "Why workload 2's page counts don't scale cleanly")."""
+def fixed_timestamp_thresholds() -> list[int]:
+    """N_QUERIES_PER_CAMERA fixed thresholds, independent of scale and
+    camera: the same timestamp ranges are tested for every camera at
+    every scale checkpoint, so the only things that vary between rows in
+    workload 2's output are camera (selectivity) and corpus size."""
     local_rng = np.random.default_rng(20261215)
-    queries = []
-    for _ in range(N_QUERIES):
-        camera = CAMERAS[int(local_rng.integers(0, len(CAMERAS)))]
-        threshold = int(local_rng.integers(1_700_000_000, 1_798_000_000))
-        queries.append(f"FIND IMAGE WHERE camera = '{camera}' AND timestamp >= {threshold} LIMIT 100")
+    return [int(local_rng.integers(1_700_000_000, 1_798_000_000)) for _ in range(N_QUERIES_PER_CAMERA)]
+
+
+def workload_structured_query(engine: Engine, scale_label: str) -> list[dict]:
+    """Index vs. scan, broken out per camera value (selectivity), with
+    the same N_QUERIES_PER_CAMERA fixed timestamp thresholds reused for
+    every camera and at every scale checkpoint -- see DECISIONS.md,
+    "Workload 2 query generation: per-camera breakdown"."""
+    thresholds = fixed_timestamp_thresholds()
+    total_images = engine.catalog.value_counts["media_type"].get("image", 0) or 1
 
     rows = []
-    for method in ["index", "scan"]:
-        engine.set_strategy(method)
-        warm = run_warm(queries, engine)
-        cold = run_cold(queries, engine)
-        rows.append({
-            "scale_label": scale_label, "method": method,
-            "p50_ms": p50([r.latency_ms for r in warm]), "p95_ms": p95([r.latency_ms for r in warm]),
-            "p50_page_requests_cold": p50([r.page_requests for r in cold]),
-            "p95_page_requests_cold": p95([r.page_requests for r in cold]),
-            "n_queries": len(queries),
-        })
+    for camera in CAMERAS:
+        selectivity = engine.catalog.value_counts.get("camera", {}).get(camera, 0) / total_images
+        queries = [f"FIND IMAGE WHERE camera = '{camera}' AND timestamp >= {t} LIMIT 100" for t in thresholds]
+        for method in ["index", "scan"]:
+            engine.set_strategy(method)
+            warm = run_warm(queries, engine)
+            cold = run_cold(queries, engine)
+            rows.append({
+                "scale_label": scale_label, "camera": camera, "selectivity": selectivity, "method": method,
+                "p50_ms": p50([r.latency_ms for r in warm]), "p95_ms": p95([r.latency_ms for r in warm]),
+                "p50_page_requests_cold": p50([r.page_requests for r in cold]),
+                "p95_page_requests_cold": p95([r.page_requests for r in cold]),
+                "n_queries": len(queries),
+            })
     engine.set_strategy("auto")
     return rows
 
@@ -501,6 +508,26 @@ def make_plots(wl1, wl2, wl4, wl5) -> None:
     fig.savefig(os.path.join(RESULTS_DIR, "workload5_hybrid.png"))
     plt.close(fig)
 
+    at_100k = sorted([r for r in wl2 if r["scale_label"] == "100k"], key=lambda r: r["selectivity"])
+    if at_100k:
+        fig, ax = plt.subplots(figsize=(7, 5))
+        for method, marker, color in [("index", "o", "tab:blue"), ("scan", "s", "tab:orange")]:
+            rows = [r for r in at_100k if r["method"] == method]
+            ax.plot([r["selectivity"] for r in rows], [r["p50_page_requests_cold"] for r in rows],
+                     marker=marker, color=color, label=method)
+            for r in rows:
+                ax.annotate(r["camera"], (r["selectivity"], r["p50_page_requests_cold"]),
+                            fontsize=7, textcoords="offset points", xytext=(4, 4))
+        ax.set_xscale("log")
+        ax.set_yscale("log")
+        ax.set_title("Workload 2 @ 100k: index vs. scan cold page requests\nvs. camera selectivity")
+        ax.set_xlabel("selectivity (fraction of images matching camera)")
+        ax.set_ylabel("p50 cold page requests (log scale)")
+        ax.legend()
+        fig.tight_layout()
+        fig.savefig(os.path.join(RESULTS_DIR, "workload2_page_requests_vs_selectivity.png"))
+        plt.close(fig)
+
 
 def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
     os.makedirs(RESULTS_DIR, exist_ok=True)
@@ -536,16 +563,25 @@ def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
                       f"selectivity={r['selectivity']:.4f}, {r['pct_fewer_than_k']*100:.1f}% returned <k |")
 
     lines.append("")
-    lines.append("## Workload 1 & 2: indexed vs. full scan")
+    lines.append("## Workload 1: indexed vs. full scan (point lookup)")
     lines.append("")
-    lines.append("| scale | workload | method | p50 (ms) | p95 (ms) | p50 cold page requests |")
-    lines.append("|---|---|---|---|---|---|")
+    lines.append("| scale | method | p50 (ms) | p95 (ms) | p50 cold page requests |")
+    lines.append("|---|---|---|---|---|")
     for r in wl1:
-        lines.append(f"| {r['scale_label']} | point lookup | {r['method']} | {r['p50_ms']:.3f} | "
+        lines.append(f"| {r['scale_label']} | {r['method']} | {r['p50_ms']:.3f} | "
                       f"{r['p95_ms']:.3f} | {r['p50_page_requests_cold']:.1f} |")
-    for r in wl2:
-        lines.append(f"| {r['scale_label']} | structured query | {r['method']} | {r['p50_ms']:.3f} | "
-                      f"{r['p95_ms']:.3f} | {r['p50_page_requests_cold']:.1f} |")
+
+    lines.append("")
+    lines.append("## Workload 2: indexed vs. full scan, per camera (structured query)")
+    lines.append("")
+    lines.append(f"Same {N_QUERIES_PER_CAMERA} fixed timestamp thresholds reused for every camera and "
+                  "at every scale -- only camera (selectivity) and corpus size vary.")
+    lines.append("")
+    lines.append("| scale | camera | selectivity | method | p50 (ms) | p95 (ms) | p50 cold page requests |")
+    lines.append("|---|---|---|---|---|---|---|")
+    for r in sorted(wl2, key=lambda r: (SCALE_LABELS.index(r["scale_label"]), r["selectivity"], r["method"])):
+        lines.append(f"| {r['scale_label']} | {r['camera']} | {r['selectivity']:.4f} | {r['method']} | "
+                      f"{r['p50_ms']:.3f} | {r['p95_ms']:.3f} | {r['p50_page_requests_cold']:.1f} |")
 
     lines.append("")
     lines.append("See `results/workload5_hybrid.png` for the filter-first/vector-first crossover and "
@@ -585,53 +621,69 @@ def observations(wl1, wl2, wl5) -> list[str]:
             lines.append(f"- {scale}: `{cam}` (selectivity={sel:.4f}) -- filter_first {ff_ms:.2f}ms, "
                           f"vector_first {vf_ms:.2f}ms")
 
-    # 2) Index vs. scan cold page requests, workload 2, every scale. The
-    # query set is fixed (workload_structured_query's own local_rng,
-    # independent of scale_label), so any trend here is corpus growth,
-    # not a different camera mix getting sampled at each checkpoint --
-    # but recomputing that fixed mix (the same seeded draw, no database
-    # access needed) is still essential context: it is not representative
-    # of the true per-camera frequencies, since queries sample camera
-    # values uniformly (so rare cameras are still testable at all).
-    camera_mix = Counter()
-    local_rng = np.random.default_rng(20261215)
-    for _ in range(N_QUERIES):
-        camera_mix[CAMERAS[int(local_rng.integers(0, len(CAMERAS)))]] += 1
-        local_rng.integers(1_700_000_000, 1_798_000_000)  # consume the matching threshold draw
-    mix_str = ", ".join(f"{cam}={n}" for cam, n in camera_mix.most_common())
+    # 2) Index vs. scan cold page requests, workload 2, broken out per
+    # camera (selectivity) at every scale, using the same fixed timestamp
+    # thresholds for every camera and every scale (no RNG/camera-mix
+    # confound left -- see DECISIONS.md).
+    lines.append("")
+    lines.append(
+        "**The composite index reads fewer cold pages than a full scan only below a certain "
+        "selectivity.** p50 cold page requests, index vs. scan, per camera, workload 2 (structured "
+        "query), every scale (same fixed timestamp thresholds reused for every camera/scale):"
+    )
+    for scale in sorted({r["scale_label"] for r in wl2}, key=lambda s: SCALE_LABELS.index(s)):
+        at_scale = [r for r in wl2 if r["scale_label"] == scale]
+        for cam in sorted(CAMERAS, key=lambda c: next(
+                r["selectivity"] for r in at_scale if r["camera"] == c and r["method"] == "index")):
+            idx = next(r for r in at_scale if r["camera"] == cam and r["method"] == "index")
+            scan = next(r for r in at_scale if r["camera"] == cam and r["method"] == "scan")
+            idx_pages, scan_pages = idx["p50_page_requests_cold"], scan["p50_page_requests_cold"]
+            marker = "index wins" if idx_pages < scan_pages else "scan wins"
+            lines.append(f"- {scale}, `{cam}` (selectivity={idx['selectivity']:.4f}): index "
+                          f"{idx_pages:.0f} pages, scan {scan_pages:.0f} pages -- {marker}")
 
     lines.append("")
     lines.append(
-        "**With one fixed query set reused at every scale, the composite index costs *more* cold pages "
-        "than a full scan, consistently.** (Earlier versions of this benchmark redrew queries from a "
-        "shared, continuing RNG at every checkpoint, which confounded corpus growth with a shifting "
-        "camera mix; `workload_structured_query` now uses its own fixed, scale-independent seed.) p50 "
-        "cold page requests, index vs. scan, workload 2 (structured query), every scale:"
+        "**Selectivity below which the index reads fewer pages than the scan:** bracketed between the "
+        "highest-selectivity camera where the index still wins and the lowest-selectivity camera where "
+        "it doesn't, at each scale:"
     )
     for scale in sorted({r["scale_label"] for r in wl2}, key=lambda s: SCALE_LABELS.index(s)):
-        idx_row = next(r for r in wl2 if r["scale_label"] == scale and r["method"] == "index")
-        scan_row = next(r for r in wl2 if r["scale_label"] == scale and r["method"] == "scan")
-        idx_pages, scan_pages = idx_row["p50_page_requests_cold"], scan_row["p50_page_requests_cold"]
-        ratio = idx_pages / scan_pages if scan_pages else float("nan")
-        marker = " <- index touched *more* pages than the scan" if idx_pages > scan_pages else ""
-        lines.append(f"- {scale}: index {idx_pages:.0f} pages, scan {scan_pages:.0f} pages "
-                      f"(index/scan = {ratio:.2f}){marker}")
+        at_scale = [r for r in wl2 if r["scale_label"] == scale]
+        ordered_cams = sorted(CAMERAS, key=lambda c: next(
+            r["selectivity"] for r in at_scale if r["camera"] == c and r["method"] == "index"))
+        last_index_wins, first_scan_wins = None, None
+        for cam in ordered_cams:
+            idx = next(r for r in at_scale if r["camera"] == cam and r["method"] == "index")
+            scan = next(r for r in at_scale if r["camera"] == cam and r["method"] == "scan")
+            if idx["p50_page_requests_cold"] < scan["p50_page_requests_cold"]:
+                last_index_wins = (cam, idx["selectivity"])
+            elif first_scan_wins is None:
+                first_scan_wins = (cam, idx["selectivity"])
+        if last_index_wins and first_scan_wins:
+            lines.append(f"- {scale}: index wins through `{last_index_wins[0]}` "
+                         f"(selectivity={last_index_wins[1]:.4f}), scan wins from `{first_scan_wins[0]}` "
+                         f"(selectivity={first_scan_wins[1]:.4f}) -- crossover bracketed in "
+                         f"({last_index_wins[1]:.4f}, {first_scan_wins[1]:.4f}]")
+        elif last_index_wins:
+            lines.append(f"- {scale}: index wins at every camera tested (up to selectivity="
+                         f"{last_index_wins[1]:.4f})")
+        else:
+            lines.append(f"- {scale}: scan wins at every camera tested (selectivity >= "
+                         f"{first_scan_wins[1]:.4f})")
     lines.append(
-        f"This fixed 120-query set's camera mix ({mix_str}) leans toward the two least selective "
-        "cameras (`tablet`, `phone` are ~39% and ~50% of all images; together they're almost half of "
-        "these 120 queries), so the aggregate index/scan ratio above is driven by that mix as much as "
-        "by corpus size -- it is not a universal property of the index, just what this particular fixed "
-        "sample shows. LIMIT is never pushed into either plan "
-        "(`mmdb/query/executor.py:_metadata_candidates` always fetches and JSON-deserializes every "
-        "predicate-matching row before `_rows_from_records` truncates to LIMIT at the end), so cost "
-        "tracks predicate selectivity x corpus size, not the requested result count. The composite "
-        "index is also not clustered with the heap, so RIDs returned in (camera, timestamp) order touch "
-        "heap pages in close to random order -- for a common camera value, that approaches (and here, "
-        "at every scale, exceeds) a plain sequential scan's page cost. Latency is still lower with the "
-        "index at every scale (`results/workload2_structured_query.csv`'s p50_ms column -- fewer rows "
-        "are JSON-deserialized on average, even when more *pages* are touched), so this is a page-I/O "
-        "finding, not a wall-clock one. Workload 5's per-camera breakdown remains the reliable way to "
-        "see cost vs. selectivity cleanly, since it does not mix selectivities into one aggregate."
+        "See `results/workload2_page_requests_vs_selectivity.png` for the 100k picture: scan's page "
+        "cost is flat (it always reads the whole heap regardless of camera), while the index's rises "
+        "with selectivity and crosses the scan's line within the bracket above. LIMIT is never pushed "
+        "into either plan (`mmdb/query/executor.py:_metadata_candidates` always fetches and "
+        "JSON-deserializes every predicate-matching row before `_rows_from_records` truncates to LIMIT "
+        "at the end), so cost tracks predicate selectivity x corpus size, not the requested result "
+        "count. The composite index is also not clustered with the heap, so RIDs returned in (camera, "
+        "timestamp) order touch heap pages in close to random order -- above the bracketed selectivity, "
+        "that cost exceeds a plain sequential scan's. Latency is still lower with the index at every "
+        "camera and scale tested (`results/workload2_structured_query.csv`'s p50_ms column -- fewer "
+        "rows are JSON-deserialized on average, even when more *pages* are touched), so this is a "
+        "page-I/O finding, not a wall-clock one."
     )
 
     return lines
