@@ -80,14 +80,14 @@ Generated entirely by `scripts/benchmark.py`; see `results/*.csv` for raw number
 | 50k | point lookup | scan | 106.277 | 184.726 | 851.0 |
 | 100k | point lookup | index | 0.238 | 0.292 | 5.0 |
 | 100k | point lookup | scan | 175.951 | 345.008 | 1432.0 |
-| 7k | structured query | index | 1.573 | 10.187 | 272.0 |
-| 7k | structured query | scan | 26.922 | 28.816 | 211.0 |
-| 25k | structured query | index | 1.557 | 59.601 | 275.0 |
-| 25k | structured query | scan | 102.566 | 108.102 | 750.0 |
-| 50k | structured query | index | 4.390 | 216.897 | 520.0 |
-| 50k | structured query | scan | 217.887 | 271.431 | 1487.0 |
-| 100k | structured query | index | 25.328 | 346.000 | 2924.0 |
-| 100k | structured query | scan | 426.967 | 679.358 | 2963.0 |
+| 7k | structured query | index | 2.289 | 12.181 | 346.0 |
+| 7k | structured query | scan | 26.814 | 33.719 | 211.0 |
+| 25k | structured query | index | 8.286 | 58.549 | 1534.0 |
+| 25k | structured query | scan | 101.711 | 104.547 | 750.0 |
+| 50k | structured query | index | 24.786 | 166.120 | 3186.0 |
+| 50k | structured query | scan | 211.652 | 222.457 | 1487.0 |
+| 100k | structured query | index | 56.752 | 367.811 | 6528.0 |
+| 100k | structured query | scan | 428.262 | 518.666 | 2963.0 |
 
 See `results/workload5_hybrid.png` for the filter-first/vector-first crossover and `results/workload4_recall.png` for ANN recall across scales.
 
@@ -99,9 +99,9 @@ See `results/workload5_hybrid.png` for the filter-first/vector-first crossover a
 - 50k: `drone` (selectivity=0.1010) -- filter_first 57.50ms, vector_first 7.39ms
 - 100k: `drone` (selectivity=0.1000) -- filter_first 135.53ms, vector_first 11.69ms
 
-**The composite index's page-I/O advantage is not stable across scales.** p50 cold page requests, index vs. scan, workload 2 (structured query), every scale:
-- 7k: index 272 pages, scan 211 pages (index/scan = 1.29) <- index touched *more* pages than the scan
-- 25k: index 275 pages, scan 750 pages (index/scan = 0.37)
-- 50k: index 520 pages, scan 1487 pages (index/scan = 0.35)
-- 100k: index 2924 pages, scan 2963 pages (index/scan = 0.99)
-LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` always fetches and JSON-deserializes every predicate-matching row before `_rows_from_records` truncates to LIMIT at the end), so this ratio tracks pure predicate selectivity x corpus size, not the requested result count. The composite index is also not clustered with the heap, so RIDs returned in (camera, timestamp) order touch heap pages in close to random order -- on a small table, or for a common camera value, that cost approaches (and here, once, exceeds) a plain sequential scan's. Latency is still lower with the index at every scale (fewer rows are JSON-deserialized on average across the sampled queries), so the ratio above is a page-I/O story, not a wall-clock one -- see workload1/2's p50_ms columns. The ratio is also not monotonic in scale: each checkpoint's 120 structured-query camera values are drawn from one continuing (not re-seeded) RNG stream, so which camera values happen to be sampled -- not just corpus size -- shifts the p50 some between checkpoints (e.g. the 100k sample happened to draw relatively fewer of the cheap `dashcam` queries and more of the costlier `drone` ones than 50k's did).
+**With one fixed query set reused at every scale, the composite index costs *more* cold pages than a full scan, consistently.** (Earlier versions of this benchmark redrew queries from a shared, continuing RNG at every checkpoint, which confounded corpus growth with a shifting camera mix; `workload_structured_query` now uses its own fixed, scale-independent seed.) p50 cold page requests, index vs. scan, workload 2 (structured query), every scale:
+- 7k: index 346 pages, scan 211 pages (index/scan = 1.64) <- index touched *more* pages than the scan
+- 25k: index 1534 pages, scan 750 pages (index/scan = 2.05) <- index touched *more* pages than the scan
+- 50k: index 3186 pages, scan 1487 pages (index/scan = 2.14) <- index touched *more* pages than the scan
+- 100k: index 6528 pages, scan 2963 pages (index/scan = 2.20) <- index touched *more* pages than the scan
+This fixed 120-query set's camera mix (tablet=30, phone=28, drone=25, dashcam=21, spycam=16) leans toward the two least selective cameras (`tablet`, `phone` are ~39% and ~50% of all images; together they're almost half of these 120 queries), so the aggregate index/scan ratio above is driven by that mix as much as by corpus size -- it is not a universal property of the index, just what this particular fixed sample shows. LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` always fetches and JSON-deserializes every predicate-matching row before `_rows_from_records` truncates to LIMIT at the end), so cost tracks predicate selectivity x corpus size, not the requested result count. The composite index is also not clustered with the heap, so RIDs returned in (camera, timestamp) order touch heap pages in close to random order -- for a common camera value, that approaches (and here, at every scale, exceeds) a plain sequential scan's page cost. Latency is still lower with the index at every scale (`results/workload2_structured_query.csv`'s p50_ms column -- fewer rows are JSON-deserialized on average, even when more *pages* are touched), so this is a page-I/O finding, not a wall-clock one. Workload 5's per-camera breakdown remains the reliable way to see cost vs. selectivity cleanly, since it does not mix selectivities into one aggregate.
