@@ -515,9 +515,10 @@ def make_plots(wl1, wl2, wl4, wl5) -> None:
             rows = [r for r in at_100k if r["method"] == method]
             ax.plot([r["selectivity"] for r in rows], [r["p50_page_requests_cold"] for r in rows],
                      marker=marker, color=color, label=method)
-            for r in rows:
-                ax.annotate(r["camera"], (r["selectivity"], r["p50_page_requests_cold"]),
-                            fontsize=7, textcoords="offset points", xytext=(4, 4))
+            if method == "index":  # scan is a flat reference line; labeling it too just overlaps
+                for r in rows:
+                    ax.annotate(r["camera"], (r["selectivity"], r["p50_page_requests_cold"]),
+                                fontsize=7, textcoords="offset points", xytext=(4, 6))
         ax.set_xscale("log")
         ax.set_yscale("log")
         ax.set_title("Workload 2 @ 100k: index vs. scan cold page requests\nvs. camera selectivity")
@@ -591,6 +592,34 @@ def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
 
     with open(os.path.join(RESULTS_DIR, "summary.md"), "w") as f:
         f.write("\n".join(lines) + "\n")
+
+
+def compute_per_row_cost(wl3: list[dict], wl5: list[dict], stats: list[dict]) -> list[dict]:
+    """Microseconds per row actually processed, exact scan vs. filter-
+    first: isolates whether the hybrid crossover is driven by vector math
+    or by per-row metadata materialization (see DECISIONS.md, "Why the
+    crossover happens where it does"). Pure post-processing of
+    workload3/workload5/dataset_stats -- no rerun, no database access."""
+    image_count_by_scale = {s["scale_label"]: s["image_count"] for s in stats}
+    rows = []
+    for r in wl3:
+        us_per_row = r["p50_ms"] * 1000 / r["p50_candidates_examined"]
+        rows.append({
+            "scale_label": r["scale_label"], "method": "exact_scan", "camera": "",
+            "surviving_rows": r["p50_candidates_examined"], "us_per_row": us_per_row,
+        })
+    for r in wl5:
+        if r["strategy"] != "filter_first":
+            continue
+        surviving = r["selectivity"] * image_count_by_scale[r["scale_label"]]
+        if surviving < 20:  # tiny-N: fixed per-query overhead dominates, not a per-row rate
+            continue
+        us_per_row = r["p50_ms"] * 1000 / surviving
+        rows.append({
+            "scale_label": r["scale_label"], "method": "filter_first", "camera": r["camera"],
+            "surviving_rows": surviving, "us_per_row": us_per_row,
+        })
+    return rows
 
 
 def observations(wl1, wl2, wl5) -> list[str]:
@@ -695,8 +724,18 @@ if __name__ == "__main__":
                          help="rerun only workload 2 (structured query), at all four scale "
                               "checkpoints in a scratch database, leaving every other workload's "
                               "results untouched")
+    parser.add_argument("--per-row-cost-only", action="store_true",
+                         help="recompute results/per_row_cost.csv from the existing "
+                              "workload3/workload5/dataset_stats CSVs -- no database access, no rerun")
     args = parser.parse_args()
     if args.workload2_only:
         run_workload2_only()
+    elif args.per_row_cost_only:
+        wl3 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload3_exact_similarity.csv"))
+        wl5 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload5_hybrid.csv"))
+        stats = read_csv_numeric(os.path.join(RESULTS_DIR, "dataset_stats.csv"))
+        rows = compute_per_row_cost(wl3, wl5, stats)
+        write_csv(os.path.join(RESULTS_DIR, "per_row_cost.csv"), rows)
+        print(f"wrote results/per_row_cost.csv ({len(rows)} rows)")
     else:
         main()

@@ -5,7 +5,7 @@
   "cpu_count": 8,
   "total_memory_bytes": 8589934592,
   "numpy_version": "1.26.4",
-  "hnswlib_version": "unknown",
+  "hnswlib_version": "0.8.0",
   "librosa_version": "0.10.2.post1",
   "sentence_transformers_version": "3.0.1",
   "torch_version": "2.15.0"

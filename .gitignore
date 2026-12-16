@@ -16,5 +16,10 @@ data/
 # Assignment PDF (not ours to redistribute)
 CPSC513_Final_Project.pdf
 
+# LaTeX build artifacts (report.pdf itself is committed; these intermediates aren't)
+report/*.aux
+report/*.log
+report/*.out
+
 # OS
 .DS_Store
