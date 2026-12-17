@@ -22,7 +22,7 @@ class PlanChoice:
     reason: str
 
 
-# The string half of the composite (taxon_group, timestamp) B+ tree key.
+# The string field of the composite (media_type, taxon_group, timestamp) B+ tree key.
 INDEXED_FIELD = "taxon_group"
 
 
@@ -67,7 +67,7 @@ def plan_find(query: FindQuery, engine) -> PlanChoice:
 
     if has_pred and not has_sim:
         if predicates_support_index(query.predicates):
-            return PlanChoice("index", "WHERE taxon_group = '...' is covered by the (taxon_group, timestamp) B+ tree")
+            return PlanChoice("index", "WHERE taxon_group = '...' is covered by the (media_type, taxon_group, timestamp) B+ tree")
         return PlanChoice("scan", "WHERE predicate(s) not covered by any index: full metadata scan")
 
     if has_sim and not has_pred:

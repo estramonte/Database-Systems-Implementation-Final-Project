@@ -67,3 +67,15 @@ def test_set_ann_config(tmp_path):
     output = _run(engine, ".set ann B\n")
     assert "ANN config set to 'B'" in output
     assert engine.active_ann_config == "B"
+
+
+def test_delete_through_repl_then_get_is_empty(tmp_path):
+    """Regression: DELETE's result row has no media_type/physical_location,
+    and printing it used to raise KeyError and end the REPL."""
+    engine = _make_engine(tmp_path)
+    output = _run(engine, "DELETE 3\nGET 3\nDELETE 3\nGET 4\n")
+    assert "plan: delete" in output
+    assert "#3  deleted=True" in output
+    assert "#3  deleted=False" in output  # second delete of the same id is a no-op
+    assert "(no results)" in output  # GET 3 after the delete
+    assert "#4" in output  # REPL kept running

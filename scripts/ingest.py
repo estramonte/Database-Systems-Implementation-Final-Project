@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Build a catalog from the real fetched data (scripts/download_data.py).
-Every object is real; there is no synthetic scaling.
+Every object is real; scale checkpoints are subsets of real data.
 
     python scripts/ingest.py --scale 5k        # also: 10k, 25k, all
 
@@ -175,7 +175,6 @@ def build_scale(label: str, rebuild: bool, skip_ann: bool) -> None:
         "total_objects": total,
         "image_count": len(image_ids),
         "audio_count": len(audio_ids),
-        "synthetic_count": 0,
         "taxon_group_counts": {k: dict(v.most_common()) for k, v in taxon_counts.items()},
         "audio_excluded_over_60s": xsel["excluded_over_60s"],
         "audio_rejected_by_reason": xsel["rejected"],

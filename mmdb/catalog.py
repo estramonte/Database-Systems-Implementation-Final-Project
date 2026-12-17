@@ -34,7 +34,6 @@ def record_to_dict(rec: CatalogRecord) -> dict:
         "size": rec.size,
         "timestamp": rec.timestamp,
         "vector_slot": rec.vector_slot,
-        "is_synthetic": rec.is_synthetic,
     }
     out.update(rec.metadata)
     return out
@@ -126,7 +125,6 @@ class Catalog:
         vector: np.ndarray | None,
         metadata: dict,
         timestamp: int,
-        is_synthetic: bool = False,
     ) -> int:
         object_id = self._next_object_id
         self._next_object_id += 1
@@ -143,7 +141,6 @@ class Catalog:
             timestamp=timestamp,
             vector_slot=vector_slot,
             metadata=metadata,
-            is_synthetic=is_synthetic,
         )
         rid = self.heap.insert(rec.serialize())
         self._object_locations[object_id] = rid

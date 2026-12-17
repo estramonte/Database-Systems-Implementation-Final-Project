@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""Stage 5 evaluation. Runs the five required workloads at four scale
-checkpoints (real-only "~7k", 25k, 50k, 100k objects) and writes every
-number to results/ -- CSVs, plots, and results/summary.md. Nothing in
-results/ is hand-typed; re-run this script to regenerate all of it.
+"""Evaluation. Runs the five required workloads at three scale checkpoints
+(5k, 10k and 25k real iNaturalist images -- nested subsets of one fetched
+pool -- plus the same 2,267 Xeno-canto clips at every scale) and writes
+every number to results/ -- CSVs, plots, and results/summary.md. Nothing
+in results/ is hand-typed; re-run this script to regenerate all of it.
+
+Each checkpoint's catalog must already exist (`scripts/ingest.py --scale
+all`); the benchmark opens it read-only, except that it rebuilds the ANN
+indexes in-process to measure their construction time. Workloads are
+image-only.
 """
 
 import argparse
@@ -10,7 +16,6 @@ import csv
 import json
 import os
 import platform
-import shutil
 import sys
 import time
 
@@ -23,22 +28,23 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 from mmdb.config import (
-    DATA_DIR, HYBRID_SELECTIVITY_THRESHOLD, MEDIA_TYPE_AUDIO, MEDIA_TYPE_IMAGE, RESULTS_DIR,
+    HYBRID_SELECTIVITY_THRESHOLD, MEDIA_TYPE_AUDIO, MEDIA_TYPE_IMAGE, RESULTS_DIR, SCALES, SCALES_DIR,
 )
 from mmdb.engine import Engine
 from mmdb.query.ast import FindQuery, Predicate, SimilarToFile
 from mmdb.query.planner import plan_find
 from mmdb.query.runner import embed_file, run_query, run_planned_find
 from mmdb.vectorsearch.ann import CONFIGS
-from scripts.download_data import HOLDOUT_AUDIO_DIR, HOLDOUT_IMAGE_DIR, main as download_main
-from scripts.ingest import (
-    CAMERAS, ingest_real_audio, ingest_real_images, ingest_synthetic_images,
-)
+from scripts.download_data import HOLDOUT_IMAGE_DIR, INAT_SELECTION, read_json
 
-SCALE_LABELS = ["7k", "25k", "50k", "100k"]
-SCALE_TARGETS = [None, 25_000, 50_000, 100_000]
-N_QUERIES = 120
-N_QUERIES_PER_CAMERA = 100
+SCALE_LABELS = list(SCALES)  # ["5k", "10k", "25k"]
+# Workloads 2 and 5 are broken out per taxon_group value. These seven span
+# image selectivities of roughly 0.5% to 34%. Protozoa (7 images at 25k,
+# 1 at 5k) is deliberately excluded: too few rows for a stable latency.
+TAXON_GROUPS = ["Amphibia", "Actinopterygii", "Mammalia", "Mollusca", "Insecta", "Aves", "Plantae"]
+N_QUERIES = 120  # point lookups (workload 1)
+N_QUERIES_PER_GROUP = 100  # structured queries per taxon_group (workload 2)
+THRESHOLD_SEED = 20261215
 WARMUP = 1
 K = 10
 
@@ -114,8 +120,8 @@ def holdout_files(holdout_dir: str, n: int) -> list[str]:
 
 def embed_once(files: list[str], media_type: str, engine) -> dict[str, tuple]:
     """Embed each file exactly once (CPU CLIP/MFCC inference is the slow
-    part of this benchmark, and the same ~120 held-out files are reused
-    across workloads 3/4/5 and across strategies within each). Returns
+    part of this benchmark, and the same held-out files in queries/image/
+    are reused across workloads 3/4/5 and across strategies within each). Returns
     {path: (vector, embedding_ms)}."""
     return {f: embed_file(f, media_type, engine) for f in files}
 
@@ -140,36 +146,61 @@ def run_planned_cold(queries: list[FindQuery], cache: dict, plan, engine) -> lis
 
 # -- dataset stats ------------------------------------------------------------
 
+def scale_dir(scale_label: str) -> str:
+    return os.path.join(SCALES_DIR, scale_label)
+
+
+def open_scale(scale_label: str) -> Engine:
+    d = scale_dir(scale_label)
+    if not os.path.exists(os.path.join(d, "COMPLETE")):
+        sys.exit(f"no complete catalog at {d}; run: python scripts/ingest.py --scale {scale_label}")
+    return Engine(catalog_dir=os.path.join(d, "catalog"), index_dir=os.path.join(d, "indexes"))
+
+
 def collect_dataset_stats(engine: Engine, scale_label: str, ann_build_times: dict) -> dict:
+    """Measured sizes for this checkpoint, merged with the ingest-time
+    facts recorded in data/scales/<scale>/dataset_stats.json (per-group
+    counts, audio clips excluded for length, download replacements)."""
     catalog = engine.catalog
-    image_count = catalog.value_counts["media_type"].get("image", 0)
-    audio_count = catalog.value_counts["media_type"].get("audio", 0)
-    synthetic_count = sum(1 for r in catalog.scan_live() if r.is_synthetic)
-    embedding_count = catalog.vector_stores[MEDIA_TYPE_IMAGE].count + catalog.vector_stores[MEDIA_TYPE_AUDIO].count
-    metadata_bytes = sum(len(json.dumps(r.metadata)) for r in catalog.scan_live())
-
-    index_sizes = {}
-    for fname in os.listdir(engine.index_dir):
-        index_sizes[fname] = os.path.getsize(os.path.join(engine.index_dir, fname))
-
+    live = list(catalog.scan_live())
+    ingest_stats = read_json(os.path.join(scale_dir(scale_label), "dataset_stats.json"))
+    index_sizes = {fname: os.path.getsize(os.path.join(engine.index_dir, fname))
+                   for fname in sorted(os.listdir(engine.index_dir))}
     stats = {
         "scale_label": scale_label,
         "total_objects": catalog.count(),
-        "image_count": image_count,
-        "audio_count": audio_count,
-        "synthetic_image_count": synthetic_count,
-        "embedding_count": embedding_count,
-        "metadata_bytes": metadata_bytes,
+        "image_count": catalog.value_counts["media_type"].get("image", 0),
+        "audio_count": catalog.value_counts["media_type"].get("audio", 0),
+        "embedding_count": catalog.vector_stores[MEDIA_TYPE_IMAGE].count
+        + catalog.vector_stores[MEDIA_TYPE_AUDIO].count,
+        "metadata_bytes": sum(len(json.dumps(r.metadata)) for r in live),
         "catalog_storage_bytes": dir_size_bytes(engine.catalog_dir),
-        "media_storage_bytes": dir_size_bytes(os.path.join(DATA_DIR, "media")),
+        "media_storage_bytes": sum(r.size for r in live),
         "index_storage_bytes": dir_size_bytes(engine.index_dir),
         "process_rss_bytes": psutil.Process(os.getpid()).memory_info().rss,
+        "audio_reported_by_api": ingest_stats["audio_reported_by_api"],
+        "audio_excluded_over_60s": ingest_stats["audio_excluded_over_60s"],
+        "audio_download_failures": ingest_stats["audio_download_failures"],
+        "image_download_replacements": ingest_stats["image_download_replacements"],
+        "held_out_images": ingest_stats["held_out"]["image"],
+        "held_out_audio": ingest_stats["held_out"]["audio"],
     }
+    for media in ("image", "audio"):
+        for group, n in sorted(ingest_stats["taxon_group_counts"][media].items()):
+            stats[f"{media}_taxon_{group}"] = n
     for label, seconds in ann_build_times.items():
         stats[f"ann_build_seconds_{label}"] = seconds
     for fname, size in index_sizes.items():
         stats[f"index_size_bytes_{fname}"] = size
     return stats
+
+
+def align_columns(rows: list[dict]) -> list[dict]:
+    """Same columns in every row (a group can be absent at one scale)."""
+    keys = []
+    for r in rows:
+        keys += [k for k in r if k not in keys]
+    return [{k: r.get(k, 0) for k in keys} for r in rows]
 
 
 # -- workload 1: point lookup -------------------------------------------------
@@ -196,32 +227,40 @@ def workload_point_lookup(engine: Engine, scale_label: str, live_ids: list[int])
 # -- workload 2: structured metadata query -----------------------------------
 
 def fixed_timestamp_thresholds() -> list[int]:
-    """N_QUERIES_PER_CAMERA fixed thresholds, independent of scale and
-    camera: the same timestamp ranges are tested for every camera at
-    every scale checkpoint, so the only things that vary between rows in
-    workload 2's output are camera (selectivity) and corpus size."""
-    local_rng = np.random.default_rng(20261215)
-    return [int(local_rng.integers(1_700_000_000, 1_798_000_000)) for _ in range(N_QUERIES_PER_CAMERA)]
+    """N_QUERIES_PER_GROUP fixed `timestamp >=` thresholds, the same at
+    every scale and for every taxon_group, so the only things that vary
+    between rows in workload 2's output are taxon_group (selectivity) and
+    corpus size. Each threshold is a quantile of the observation
+    timestamps of the full 25k image pool, at a quantile level drawn
+    uniformly at random (fixed seed) -- so the time window keeps, on
+    average, half of a group's rows, and the thresholds follow the real
+    (recent-heavy) distribution of observation dates."""
+    sel = read_json(INAT_SELECTION)
+    ts = np.array([sel["records"][str(o)]["timestamp"] for o in sel["order"][:SCALES[SCALE_LABELS[-1]]]])
+    levels = np.random.default_rng(THRESHOLD_SEED).uniform(0.0, 1.0, size=N_QUERIES_PER_GROUP)
+    return [int(t) for t in np.quantile(ts, levels)]
+
+
+def group_selectivity(engine: Engine, group: str) -> float:
+    total_images = engine.catalog.value_counts["media_type"].get("image", 0) or 1
+    return engine.catalog.value_counts_by_media["image"].get("taxon_group", {}).get(group, 0) / total_images
 
 
 def workload_structured_query(engine: Engine, scale_label: str) -> list[dict]:
-    """Index vs. scan, broken out per camera value (selectivity), with
-    the same N_QUERIES_PER_CAMERA fixed timestamp thresholds reused for
-    every camera and at every scale checkpoint -- see DECISIONS.md,
-    "Workload 2 query generation: per-camera breakdown"."""
+    """Index vs. scan, broken out per taxon_group value (selectivity), with
+    the same fixed timestamp thresholds reused for every group and at
+    every scale checkpoint."""
     thresholds = fixed_timestamp_thresholds()
-    total_images = engine.catalog.value_counts["media_type"].get("image", 0) or 1
-
     rows = []
-    for camera in CAMERAS:
-        selectivity = engine.catalog.value_counts.get("camera", {}).get(camera, 0) / total_images
-        queries = [f"FIND IMAGE WHERE camera = '{camera}' AND timestamp >= {t} LIMIT 100" for t in thresholds]
+    for group in TAXON_GROUPS:
+        selectivity = group_selectivity(engine, group)
+        queries = [f"FIND IMAGE WHERE taxon_group = '{group}' AND timestamp >= {t} LIMIT 100" for t in thresholds]
         for method in ["index", "scan"]:
             engine.set_strategy(method)
             warm = run_warm(queries, engine)
             cold = run_cold(queries, engine)
             rows.append({
-                "scale_label": scale_label, "camera": camera, "selectivity": selectivity, "method": method,
+                "scale_label": scale_label, "taxon_group": group, "selectivity": selectivity, "method": method,
                 "p50_ms": p50([r.latency_ms for r in warm]), "p95_ms": p95([r.latency_ms for r in warm]),
                 "p50_page_requests_cold": p50([r.page_requests for r in cold]),
                 "p95_page_requests_cold": p95([r.page_requests for r in cold]),
@@ -286,12 +325,10 @@ def workload_ann_vs_exact(engine: Engine, scale_label: str, files: list[str], ca
 # -- workload 5: hybrid query --------------------------------------------------
 
 def workload_hybrid(engine: Engine, scale_label: str, files: list[str], cache: dict) -> list[dict]:
-    total_images = engine.catalog.value_counts["media_type"].get("image", 0) or 1
     rows = []
-
-    for camera in CAMERAS:
-        selectivity = engine.catalog.value_counts.get("camera", {}).get(camera, 0) / total_images
-        predicates = [Predicate(field="camera", op="=", value=camera)]
+    for group in TAXON_GROUPS:
+        selectivity = group_selectivity(engine, group)
+        predicates = [Predicate(field="taxon_group", op="=", value=group)]
         queries = [make_similarity_query("image", f, predicates, K) for f in files]
 
         # Reference: filter_first is exact (metadata filter, then exhaustive
@@ -315,7 +352,7 @@ def workload_hybrid(engine: Engine, scale_label: str, files: list[str], cache: d
                 if len(res.rows) < K:
                     short_count += 1
             rows.append({
-                "scale_label": scale_label, "camera": camera, "selectivity": selectivity,
+                "scale_label": scale_label, "taxon_group": group, "selectivity": selectivity,
                 "strategy": strategy,
                 "p50_ms": p50([r.latency_ms for r in warm]), "p95_ms": p95([r.latency_ms for r in warm]),
                 "recall_at_10": float(np.mean(recalls)) if recalls else float("nan"),
@@ -350,48 +387,31 @@ def collect_environment() -> dict:
 
 # -- top-level orchestration ---------------------------------------------------
 
+def load_results() -> dict:
+    names = {
+        "stats": "dataset_stats.csv", "wl1": "workload1_point_lookup.csv",
+        "wl2": "workload2_structured_query.csv", "wl3": "workload3_exact_similarity.csv",
+        "wl4": "workload4_ann_vs_exact.csv", "wl5": "workload5_hybrid.csv",
+    }
+    return {k: read_csv_numeric(os.path.join(RESULTS_DIR, v)) for k, v in names.items()}
+
+
 def run_workload2_only() -> None:
-    """Rerun workload 2 alone, at all four scale checkpoints, now that
-    workload_structured_query() draws one fixed query set instead of
-    continuing a shared RNG across checkpoints (see DECISIONS.md). Uses a
-    scratch data directory so the real data/catalog, data/indexes (and
-    every other workload's already-written CSV) are untouched. No ANN
-    index is built -- workload 2 never does a similarity search."""
-    scratch_catalog = os.path.join(DATA_DIR, "scratch_wl2_catalog")
-    scratch_index = os.path.join(DATA_DIR, "scratch_wl2_indexes")
-    for d in (scratch_catalog, scratch_index):
-        shutil.rmtree(d, ignore_errors=True)
-
-    if not os.path.isdir(HOLDOUT_IMAGE_DIR):
-        download_main()
-
-    engine = Engine(catalog_dir=scratch_catalog, index_dir=scratch_index)
+    """Rerun only workload 2 against the existing scale catalogs (read-only),
+    then regenerate the plots and summary from the other workloads' CSVs."""
     all_wl2: list[dict] = []
-    try:
-        print("ingesting real media into a scratch database (workload 2 only)...")
-        ingest_real_images(engine)
-        ingest_real_audio(engine)
-        for scale_label, target in zip(SCALE_LABELS, SCALE_TARGETS):
-            print(f"=== scale checkpoint: {scale_label} ===")
-            if target is not None:
-                ingest_synthetic_images(engine, target)
+    for scale_label in SCALE_LABELS:
+        print(f"=== scale checkpoint: {scale_label} (workload 2 only) ===")
+        engine = open_scale(scale_label)
+        try:
             all_wl2 += workload_structured_query(engine, scale_label)
-            write_csv(os.path.join(RESULTS_DIR, "workload2_structured_query.csv"), all_wl2)
-            print(f"  checkpoint {scale_label} done.")
-    finally:
-        engine.close()
-        shutil.rmtree(scratch_catalog, ignore_errors=True)
-        shutil.rmtree(scratch_index, ignore_errors=True)
-
-    wl1 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload1_point_lookup.csv"))
-    wl3 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload3_exact_similarity.csv"))
-    wl4 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload4_ann_vs_exact.csv"))
-    wl5 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload5_hybrid.csv"))
-    stats = read_csv_numeric(os.path.join(RESULTS_DIR, "dataset_stats.csv"))
-    make_plots(wl1, all_wl2, wl4, wl5)
-    write_summary(stats, wl1, all_wl2, wl3, wl4, wl5)
-    print("workload 2 rerun complete; results/workload2_structured_query.csv, "
-          "results/summary.md, and the plots were regenerated. Other workloads' CSVs untouched.")
+        finally:
+            engine.close()
+        write_csv(os.path.join(RESULTS_DIR, "workload2_structured_query.csv"), all_wl2)
+    r = load_results()
+    make_plots(r["wl1"], all_wl2, r["wl4"], r["wl5"])
+    write_summary(r["stats"], r["wl1"], all_wl2, r["wl3"], r["wl4"], r["wl5"])
+    print("workload 2 rerun complete.")
 
 
 def main() -> None:
@@ -399,64 +419,62 @@ def main() -> None:
     with open(os.path.join(RESULTS_DIR, "environment.json"), "w") as f:
         json.dump(collect_environment(), f, indent=2)
 
-    if not os.path.isdir(HOLDOUT_IMAGE_DIR) or len(os.listdir(HOLDOUT_IMAGE_DIR)) < N_QUERIES:
-        download_main()
-
-    engine = Engine()
+    files = holdout_files(HOLDOUT_IMAGE_DIR, N_QUERIES)
+    if not files:
+        sys.exit("no held-out query images in queries/image; run scripts/download_data.py first")
     rng = np.random.default_rng(999)
 
     all_dataset_stats = []
     all_wl1, all_wl2, all_wl3, all_wl4, all_wl5 = [], [], [], [], []
-
-    try:
-        print("ingesting real media (images + audio)...")
-        ingest_real_images(engine)
-        ingest_real_audio(engine)
-
-        for scale_label, target in zip(SCALE_LABELS, SCALE_TARGETS):
-            print(f"=== scale checkpoint: {scale_label} ===")
-            if target is not None:
-                ingest_synthetic_images(engine, target)
-
-            print("  building ANN indexes...")
+    for scale_label in SCALE_LABELS:
+        print(f"=== scale checkpoint: {scale_label} ===", flush=True)
+        engine = open_scale(scale_label)
+        try:
+            print("  building ANN indexes (timed)...", flush=True)
             ann_build_times = engine.build_ann_indexes()
 
-            print("  collecting dataset stats...")
+            print("  collecting dataset stats...", flush=True)
             all_dataset_stats.append(collect_dataset_stats(engine, scale_label, ann_build_times))
 
             live_ids = [engine.catalog.object_id_for_vector_row(MEDIA_TYPE_IMAGE, r)
                         for r in engine.catalog.live_vector_rows(MEDIA_TYPE_IMAGE)]
             rng.shuffle(live_ids)
 
-            print("  workload 1: point lookup...")
+            print("  workload 1: point lookup...", flush=True)
             all_wl1 += workload_point_lookup(engine, scale_label, live_ids)
-            print("  workload 2: structured metadata query...")
+            print("  workload 2: structured metadata query...", flush=True)
             all_wl2 += workload_structured_query(engine, scale_label)
 
-            print("  embedding held-out query images once for workloads 3/4/5...")
-            files = holdout_files(HOLDOUT_IMAGE_DIR, N_QUERIES)
+            print(f"  embedding {len(files)} held-out query images once for workloads 3/4/5...", flush=True)
             cache = embed_once(files, "image", engine)
 
-            print("  workload 3: exact similarity search...")
+            print("  workload 3: exact similarity search...", flush=True)
             all_wl3 += workload_exact_similarity(engine, scale_label, files, cache)
-            print("  workload 4: ANN vs exact...")
+            print("  workload 4: ANN vs exact...", flush=True)
             all_wl4 += workload_ann_vs_exact(engine, scale_label, files, cache)
-            print("  workload 5: hybrid query...")
+            print("  workload 5: hybrid query...", flush=True)
             all_wl5 += workload_hybrid(engine, scale_label, files, cache)
+        finally:
+            engine.close()
 
-            write_csv(os.path.join(RESULTS_DIR, "dataset_stats.csv"), all_dataset_stats)
-            write_csv(os.path.join(RESULTS_DIR, "workload1_point_lookup.csv"), all_wl1)
-            write_csv(os.path.join(RESULTS_DIR, "workload2_structured_query.csv"), all_wl2)
-            write_csv(os.path.join(RESULTS_DIR, "workload3_exact_similarity.csv"), all_wl3)
-            write_csv(os.path.join(RESULTS_DIR, "workload4_ann_vs_exact.csv"), all_wl4)
-            write_csv(os.path.join(RESULTS_DIR, "workload5_hybrid.csv"), all_wl5)
-            print(f"  checkpoint {scale_label} done, results written so far.")
-    finally:
-        engine.close()
+        write_csv(os.path.join(RESULTS_DIR, "dataset_stats.csv"), align_columns(all_dataset_stats))
+        write_csv(os.path.join(RESULTS_DIR, "workload1_point_lookup.csv"), all_wl1)
+        write_csv(os.path.join(RESULTS_DIR, "workload2_structured_query.csv"), all_wl2)
+        write_csv(os.path.join(RESULTS_DIR, "workload3_exact_similarity.csv"), all_wl3)
+        write_csv(os.path.join(RESULTS_DIR, "workload4_ann_vs_exact.csv"), all_wl4)
+        write_csv(os.path.join(RESULTS_DIR, "workload5_hybrid.csv"), all_wl5)
+        print(f"  checkpoint {scale_label} done, results written so far.", flush=True)
 
+    stats = align_columns(all_dataset_stats)
     make_plots(all_wl1, all_wl2, all_wl4, all_wl5)
-    write_summary(all_dataset_stats, all_wl1, all_wl2, all_wl3, all_wl4, all_wl5)
+    write_summary(stats, all_wl1, all_wl2, all_wl3, all_wl4, all_wl5)
     print("benchmark complete.")
+
+
+# -- plots, summary ----------------------------------------------------------------
+
+def _scales_in(rows):
+    return sorted({r["scale_label"] for r in rows}, key=SCALE_LABELS.index)
 
 
 def make_plots(wl1, wl2, wl4, wl5) -> None:
@@ -466,7 +484,7 @@ def make_plots(wl1, wl2, wl4, wl5) -> None:
         rows = [r for r in wl1 if r["method"] == method]
         ax.plot([r["scale_label"] for r in rows], [r["p50_ms"] for r in rows], marker="o", label=method)
     ax.set_title("Workload 1: point lookup, p50 latency")
-    ax.set_xlabel("scale")
+    ax.set_xlabel("scale (images)")
     ax.set_ylabel("latency (ms)")
     ax.legend()
     fig.tight_layout()
@@ -478,7 +496,7 @@ def make_plots(wl1, wl2, wl4, wl5) -> None:
         rows = [r for r in wl4 if r["config"] == config]
         ax.plot([r["scale_label"] for r in rows], [r["recall_at_10"] for r in rows], marker="o", label=f"ANN {config}")
     ax.set_title("Workload 4: ANN Recall@10 vs exact")
-    ax.set_xlabel("scale")
+    ax.set_xlabel("scale (images)")
     ax.set_ylabel("recall@10")
     ax.legend()
     fig.tight_layout()
@@ -486,7 +504,7 @@ def make_plots(wl1, wl2, wl4, wl5) -> None:
     plt.close(fig)
 
     fig, ax = plt.subplots(figsize=(7, 5))
-    scales_present = sorted({r["scale_label"] for r in wl5}, key=lambda s: SCALE_LABELS.index(s))
+    scales_present = _scales_in(wl5)
     colors = plt.cm.viridis(np.linspace(0, 0.85, len(scales_present)))
     for scale_label, color in zip(scales_present, colors):
         for strategy, linestyle in [("filter_first", "-"), ("vector_first", "--")]:
@@ -500,29 +518,31 @@ def make_plots(wl1, wl2, wl4, wl5) -> None:
                label=f"planner threshold ({HYBRID_SELECTIVITY_THRESHOLD})")
     ax.set_xscale("log")
     ax.set_yscale("log")
-    ax.set_title("Workload 5: hybrid strategy p50 latency vs. camera selectivity\n(solid = filter-first, dashed = vector-first, one color per scale)")
-    ax.set_xlabel("selectivity (fraction of images matching camera)")
+    ax.set_title("Workload 5: hybrid strategy p50 latency vs. taxon_group selectivity\n"
+                 "(solid = filter-first, dashed = vector-first, one color per scale)")
+    ax.set_xlabel("selectivity (fraction of images in the taxon_group)")
     ax.set_ylabel("p50 latency (ms, log scale)")
     ax.legend(fontsize=7, loc="upper center", ncol=3)
     fig.tight_layout()
     fig.savefig(os.path.join(RESULTS_DIR, "workload5_hybrid.png"))
     plt.close(fig)
 
-    at_100k = sorted([r for r in wl2 if r["scale_label"] == "100k"], key=lambda r: r["selectivity"])
-    if at_100k:
+    largest = SCALE_LABELS[-1]
+    at_largest = sorted([r for r in wl2 if r["scale_label"] == largest], key=lambda r: r["selectivity"])
+    if at_largest:
         fig, ax = plt.subplots(figsize=(7, 5))
         for method, marker, color in [("index", "o", "tab:blue"), ("scan", "s", "tab:orange")]:
-            rows = [r for r in at_100k if r["method"] == method]
+            rows = [r for r in at_largest if r["method"] == method]
             ax.plot([r["selectivity"] for r in rows], [r["p50_page_requests_cold"] for r in rows],
-                     marker=marker, color=color, label=method)
+                    marker=marker, color=color, label=method)
             if method == "index":  # scan is a flat reference line; labeling it too just overlaps
                 for r in rows:
-                    ax.annotate(r["camera"], (r["selectivity"], r["p50_page_requests_cold"]),
+                    ax.annotate(r["taxon_group"], (r["selectivity"], r["p50_page_requests_cold"]),
                                 fontsize=7, textcoords="offset points", xytext=(4, 6))
         ax.set_xscale("log")
         ax.set_yscale("log")
-        ax.set_title("Workload 2 @ 100k: index vs. scan cold page requests\nvs. camera selectivity")
-        ax.set_xlabel("selectivity (fraction of images matching camera)")
+        ax.set_title(f"Workload 2 @ {largest}: index vs. scan cold page requests\nvs. taxon_group selectivity")
+        ax.set_xlabel("selectivity (fraction of images in the taxon_group)")
         ax.set_ylabel("p50 cold page requests (log scale)")
         ax.legend()
         fig.tight_layout()
@@ -534,17 +554,22 @@ def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
     os.makedirs(RESULTS_DIR, exist_ok=True)
     lines = ["# Results Summary", ""]
     lines.append("Generated entirely by `scripts/benchmark.py`; see `results/*.csv` for raw numbers "
-                  "and `results/environment.json` for hardware/software versions.")
+                 "and `results/environment.json` for hardware/software versions. All objects are real "
+                 "(iNaturalist photos, Xeno-canto clips); the image checkpoints are nested subsets of "
+                 "one fetched pool, and the audio set is the same at every checkpoint. Workloads are "
+                 "image-only.")
     lines.append("")
     lines.append("## Dataset at each scale checkpoint")
     lines.append("")
-    lines.append("| scale | total objects | images | audio | synthetic images | embeddings | storage (MB) |")
-    lines.append("|---|---|---|---|---|---|---|")
+    lines.append("| scale | total objects | images | audio | embeddings | metadata (KB) | storage (MB) | "
+                 "audio clips excluded (> 60 s) |")
+    lines.append("|---|---|---|---|---|---|---|---|")
     for s in dataset_stats:
         storage_mb = (s["catalog_storage_bytes"] + s["media_storage_bytes"] + s["index_storage_bytes"]) / 1e6
         lines.append(
             f"| {s['scale_label']} | {s['total_objects']} | {s['image_count']} | {s['audio_count']} | "
-            f"{s['synthetic_image_count']} | {s['embedding_count']} | {storage_mb:.1f} |"
+            f"{s['embedding_count']} | {s['metadata_bytes'] / 1e3:.1f} | {storage_mb:.1f} | "
+            f"{s['audio_excluded_over_60s']} |"
         )
 
     lines.append("")
@@ -554,14 +579,14 @@ def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
     lines.append("|---|---|---|---|---|---|")
     for r in wl3:
         lines.append(f"| {r['scale_label']} | Exact scan | {r['p50_ms']:.3f} | {r['p95_ms']:.3f} | 1.000 | "
-                      f"baseline, {r['p50_candidates_examined']:.0f} candidates examined |")
+                     f"baseline, {r['p50_candidates_examined']:.0f} candidates examined |")
     for r in wl4:
         lines.append(f"| {r['scale_label']} | ANN config {r['config']} | {r['p50_ms']:.3f} | {r['p95_ms']:.3f} | "
-                      f"{r['recall_at_10']:.3f} | vs. exact |")
+                     f"{r['recall_at_10']:.3f} | vs. exact |")
     for r in wl5:
-        lines.append(f"| {r['scale_label']} | {r['strategy']} (camera={r['camera']}) | {r['p50_ms']:.3f} | "
-                      f"{r['p95_ms']:.3f} | {r['recall_at_10']:.3f} | "
-                      f"selectivity={r['selectivity']:.4f}, {r['pct_fewer_than_k']*100:.1f}% returned <k |")
+        lines.append(f"| {r['scale_label']} | {r['strategy']} (taxon_group={r['taxon_group']}) | "
+                     f"{r['p50_ms']:.3f} | {r['p95_ms']:.3f} | {r['recall_at_10']:.3f} | "
+                     f"selectivity={r['selectivity']:.4f}, {r['pct_fewer_than_k']*100:.1f}% returned <k |")
 
     lines.append("")
     lines.append("## Workload 1: indexed vs. full scan (point lookup)")
@@ -570,23 +595,25 @@ def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
     lines.append("|---|---|---|---|---|")
     for r in wl1:
         lines.append(f"| {r['scale_label']} | {r['method']} | {r['p50_ms']:.3f} | "
-                      f"{r['p95_ms']:.3f} | {r['p50_page_requests_cold']:.1f} |")
+                     f"{r['p95_ms']:.3f} | {r['p50_page_requests_cold']:.1f} |")
 
     lines.append("")
-    lines.append("## Workload 2: indexed vs. full scan, per camera (structured query)")
+    lines.append("## Workload 2: indexed vs. full scan, per taxon_group (structured query)")
     lines.append("")
-    lines.append(f"Same {N_QUERIES_PER_CAMERA} fixed timestamp thresholds reused for every camera and "
-                  "at every scale -- only camera (selectivity) and corpus size vary.")
+    lines.append(f"`FIND IMAGE WHERE taxon_group = <g> AND timestamp >= <t> LIMIT 100`. The same "
+                 f"{N_QUERIES_PER_GROUP} thresholds `t` (quantiles of the 25k pool's observation "
+                 f"timestamps at fixed-seed random levels) are reused for every group and at every "
+                 f"scale -- only taxon_group (selectivity) and corpus size vary.")
     lines.append("")
-    lines.append("| scale | camera | selectivity | method | p50 (ms) | p95 (ms) | p50 cold page requests |")
+    lines.append("| scale | taxon_group | selectivity | method | p50 (ms) | p95 (ms) | p50 cold page requests |")
     lines.append("|---|---|---|---|---|---|---|")
     for r in sorted(wl2, key=lambda r: (SCALE_LABELS.index(r["scale_label"]), r["selectivity"], r["method"])):
-        lines.append(f"| {r['scale_label']} | {r['camera']} | {r['selectivity']:.4f} | {r['method']} | "
-                      f"{r['p50_ms']:.3f} | {r['p95_ms']:.3f} | {r['p50_page_requests_cold']:.1f} |")
+        lines.append(f"| {r['scale_label']} | {r['taxon_group']} | {r['selectivity']:.4f} | {r['method']} | "
+                     f"{r['p50_ms']:.3f} | {r['p95_ms']:.3f} | {r['p50_page_requests_cold']:.1f} |")
 
     lines.append("")
     lines.append("See `results/workload5_hybrid.png` for the filter-first/vector-first crossover and "
-                  "`results/workload4_recall.png` for ANN recall across scales.")
+                 "`results/workload4_recall.png` for ANN recall across scales.")
 
     lines += observations(wl1, wl2, wl5)
 
@@ -597,144 +624,137 @@ def write_summary(dataset_stats, wl1, wl2, wl3, wl4, wl5) -> None:
 def compute_per_row_cost(wl3: list[dict], wl5: list[dict], stats: list[dict]) -> list[dict]:
     """Microseconds per row actually processed, exact scan vs. filter-
     first: isolates whether the hybrid crossover is driven by vector math
-    or by per-row metadata materialization (see DECISIONS.md, "Why the
-    crossover happens where it does"). Pure post-processing of
-    workload3/workload5/dataset_stats -- no rerun, no database access."""
+    or by per-row metadata materialization (see DECISIONS.md). Pure
+    post-processing of workload3/workload5/dataset_stats -- no rerun, no
+    database access."""
     image_count_by_scale = {s["scale_label"]: s["image_count"] for s in stats}
     rows = []
     for r in wl3:
         us_per_row = r["p50_ms"] * 1000 / r["p50_candidates_examined"]
         rows.append({
-            "scale_label": r["scale_label"], "method": "exact_scan", "camera": "",
+            "scale_label": r["scale_label"], "method": "exact_scan", "taxon_group": "",
             "surviving_rows": r["p50_candidates_examined"], "us_per_row": us_per_row,
         })
     for r in wl5:
         if r["strategy"] != "filter_first":
             continue
-        surviving = r["selectivity"] * image_count_by_scale[r["scale_label"]]
+        surviving = round(r["selectivity"] * image_count_by_scale[r["scale_label"]])
         if surviving < 20:  # tiny-N: fixed per-query overhead dominates, not a per-row rate
             continue
         us_per_row = r["p50_ms"] * 1000 / surviving
         rows.append({
-            "scale_label": r["scale_label"], "method": "filter_first", "camera": r["camera"],
+            "scale_label": r["scale_label"], "method": "filter_first", "taxon_group": r["taxon_group"],
             "surviving_rows": surviving, "us_per_row": us_per_row,
         })
     return rows
 
 
+def hybrid_bracket(wl5: list[dict], scale: str):
+    """(last group where filter_first's p50 beats vector_first's, first group
+    after it where vector_first wins), ordered by selectivity, at one scale.
+    Each element is (group, selectivity) or None."""
+    ff = {r["taxon_group"]: r for r in wl5 if r["scale_label"] == scale and r["strategy"] == "filter_first"}
+    vf = {r["taxon_group"]: r for r in wl5 if r["scale_label"] == scale and r["strategy"] == "vector_first"}
+    ordered = sorted(ff, key=lambda g: ff[g]["selectivity"])
+    last_ff, first_vf = None, None
+    for g in ordered:
+        if ff[g]["p50_ms"] <= vf[g]["p50_ms"]:
+            if first_vf is None:
+                last_ff = (g, ff[g]["selectivity"])
+        elif first_vf is None:
+            first_vf = (g, ff[g]["selectivity"])
+    winners = ["ff" if ff[g]["p50_ms"] <= vf[g]["p50_ms"] else "vf" for g in ordered]
+    monotone = winners == sorted(winners)  # all ff then all vf
+    return last_ff, first_vf, monotone
+
+
 def observations(wl1, wl2, wl5) -> list[str]:
-    """Numbers here are pulled straight from wl1/wl2/wl5 (already measured
-    by the workload functions above) -- this just calls out two findings
-    that are easy to miss by eyeballing the full tables."""
+    """Numbers here are pulled straight from wl1/wl2/wl5 -- this just calls
+    out findings that are easy to miss by eyeballing the full tables."""
     lines = ["", "## Observations"]
 
-    # 1) The filter-first/vector-first crossover camera, per scale.
     lines.append("")
-    lines.append("**The hybrid crossover point moves as the corpus grows.** For each scale, the "
-                  "lowest-selectivity camera where vector-first's p50 beats filter-first's p50:")
-    for scale in sorted({r["scale_label"] for r in wl5}, key=lambda s: SCALE_LABELS.index(s)):
-        by_camera = sorted(
-            [r["camera"] for r in wl5 if r["scale_label"] == scale and r["strategy"] == "filter_first"],
-            key=lambda cam: next(r["selectivity"] for r in wl5 if r["scale_label"] == scale
-                                  and r["strategy"] == "filter_first" and r["camera"] == cam),
-        )
-        crossover_camera = None
-        for cam in by_camera:
-            ff = next(r for r in wl5 if r["scale_label"] == scale and r["strategy"] == "filter_first" and r["camera"] == cam)
-            vf = next(r for r in wl5 if r["scale_label"] == scale and r["strategy"] == "vector_first" and r["camera"] == cam)
-            if vf["p50_ms"] < ff["p50_ms"]:
-                crossover_camera = (cam, ff["selectivity"], ff["p50_ms"], vf["p50_ms"])
-                break
-        if crossover_camera:
-            cam, sel, ff_ms, vf_ms = crossover_camera
-            lines.append(f"- {scale}: `{cam}` (selectivity={sel:.4f}) -- filter_first {ff_ms:.2f}ms, "
-                          f"vector_first {vf_ms:.2f}ms")
+    lines.append("**Hybrid crossover bracket (workload 5).** Per scale, ordered by selectivity: the "
+                 "highest-selectivity group where filter-first's p50 is no worse than vector-first's, "
+                 "and the next group, where vector-first wins:")
+    for scale in _scales_in(wl5):
+        last_ff, first_vf, monotone = hybrid_bracket(wl5, scale)
+        note = "" if monotone else " (winners are not monotone in selectivity at this scale)"
+        if last_ff and first_vf:
+            lines.append(f"- {scale}: filter-first wins through `{last_ff[0]}` ({last_ff[1]:.4f}), "
+                         f"vector-first wins from `{first_vf[0]}` ({first_vf[1]:.4f}) -- crossover "
+                         f"bracketed in ({last_ff[1]:.4f}, {first_vf[1]:.4f}]{note}")
+        elif last_ff:
+            lines.append(f"- {scale}: filter-first wins at every group tested (up to {last_ff[1]:.4f}){note}")
+        elif first_vf:
+            lines.append(f"- {scale}: vector-first wins at every group tested (from {first_vf[1]:.4f}){note}")
 
-    # 2) Index vs. scan cold page requests, workload 2, broken out per
-    # camera (selectivity) at every scale, using the same fixed timestamp
-    # thresholds for every camera and every scale (no RNG/camera-mix
-    # confound left -- see DECISIONS.md).
     lines.append("")
-    lines.append(
-        "**The composite index reads fewer cold pages than a full scan only below a certain "
-        "selectivity.** p50 cold page requests, index vs. scan, per camera, workload 2 (structured "
-        "query), every scale (same fixed timestamp thresholds reused for every camera/scale):"
-    )
-    for scale in sorted({r["scale_label"] for r in wl2}, key=lambda s: SCALE_LABELS.index(s)):
+    lines.append("**Index vs. scan cold page requests (workload 2), per taxon_group:**")
+    for scale in _scales_in(wl2):
         at_scale = [r for r in wl2 if r["scale_label"] == scale]
-        for cam in sorted(CAMERAS, key=lambda c: next(
-                r["selectivity"] for r in at_scale if r["camera"] == c and r["method"] == "index")):
-            idx = next(r for r in at_scale if r["camera"] == cam and r["method"] == "index")
-            scan = next(r for r in at_scale if r["camera"] == cam and r["method"] == "scan")
+        for g in sorted(TAXON_GROUPS, key=lambda g: next(
+                r["selectivity"] for r in at_scale if r["taxon_group"] == g and r["method"] == "index")):
+            idx = next(r for r in at_scale if r["taxon_group"] == g and r["method"] == "index")
+            scan = next(r for r in at_scale if r["taxon_group"] == g and r["method"] == "scan")
             idx_pages, scan_pages = idx["p50_page_requests_cold"], scan["p50_page_requests_cold"]
             marker = "index wins" if idx_pages < scan_pages else "scan wins"
-            lines.append(f"- {scale}, `{cam}` (selectivity={idx['selectivity']:.4f}): index "
-                          f"{idx_pages:.0f} pages, scan {scan_pages:.0f} pages -- {marker}")
+            lines.append(f"- {scale}, `{g}` (selectivity={idx['selectivity']:.4f}): index "
+                         f"{idx_pages:.0f} pages, scan {scan_pages:.0f} pages -- {marker}")
 
     lines.append("")
-    lines.append(
-        "**Selectivity below which the index reads fewer pages than the scan:** bracketed between the "
-        "highest-selectivity camera where the index still wins and the lowest-selectivity camera where "
-        "it doesn't, at each scale:"
-    )
-    for scale in sorted({r["scale_label"] for r in wl2}, key=lambda s: SCALE_LABELS.index(s)):
+    lines.append("**Selectivity below which the index reads fewer pages than the scan (workload 2):**")
+    n_lat_index_wins, n_cells = 0, 0
+    for scale in _scales_in(wl2):
         at_scale = [r for r in wl2 if r["scale_label"] == scale]
-        ordered_cams = sorted(CAMERAS, key=lambda c: next(
-            r["selectivity"] for r in at_scale if r["camera"] == c and r["method"] == "index"))
         last_index_wins, first_scan_wins = None, None
-        for cam in ordered_cams:
-            idx = next(r for r in at_scale if r["camera"] == cam and r["method"] == "index")
-            scan = next(r for r in at_scale if r["camera"] == cam and r["method"] == "scan")
+        for g in sorted(TAXON_GROUPS, key=lambda g: next(
+                r["selectivity"] for r in at_scale if r["taxon_group"] == g and r["method"] == "index")):
+            idx = next(r for r in at_scale if r["taxon_group"] == g and r["method"] == "index")
+            scan = next(r for r in at_scale if r["taxon_group"] == g and r["method"] == "scan")
+            n_cells += 1
+            n_lat_index_wins += idx["p50_ms"] < scan["p50_ms"]
             if idx["p50_page_requests_cold"] < scan["p50_page_requests_cold"]:
-                last_index_wins = (cam, idx["selectivity"])
+                if first_scan_wins is None:
+                    last_index_wins = (g, idx["selectivity"])
             elif first_scan_wins is None:
-                first_scan_wins = (cam, idx["selectivity"])
+                first_scan_wins = (g, idx["selectivity"])
         if last_index_wins and first_scan_wins:
             lines.append(f"- {scale}: index wins through `{last_index_wins[0]}` "
                          f"(selectivity={last_index_wins[1]:.4f}), scan wins from `{first_scan_wins[0]}` "
                          f"(selectivity={first_scan_wins[1]:.4f}) -- crossover bracketed in "
                          f"({last_index_wins[1]:.4f}, {first_scan_wins[1]:.4f}]")
         elif last_index_wins:
-            lines.append(f"- {scale}: index wins at every camera tested (up to selectivity="
+            lines.append(f"- {scale}: index wins at every group tested (up to selectivity="
                          f"{last_index_wins[1]:.4f})")
-        else:
-            lines.append(f"- {scale}: scan wins at every camera tested (selectivity >= "
+        elif first_scan_wins:
+            lines.append(f"- {scale}: scan wins at every group tested (selectivity >= "
                          f"{first_scan_wins[1]:.4f})")
     lines.append(
-        "See `results/workload2_page_requests_vs_selectivity.png` for the 100k picture: scan's page "
-        "cost is flat (it always reads the whole heap regardless of camera), while the index's rises "
-        "with selectivity and crosses the scan's line within the bracket above. LIMIT is never pushed "
-        "into either plan (`mmdb/query/executor.py:_metadata_candidates` always fetches and "
-        "JSON-deserializes every predicate-matching row before `_rows_from_records` truncates to LIMIT "
-        "at the end), so cost tracks predicate selectivity x corpus size, not the requested result "
-        "count. The composite index is also not clustered with the heap, so RIDs returned in (camera, "
-        "timestamp) order touch heap pages in close to random order -- above the bracketed selectivity, "
-        "that cost exceeds a plain sequential scan's. Latency is still lower with the index at every "
-        "camera and scale tested (`results/workload2_structured_query.csv`'s p50_ms column -- fewer "
-        "rows are JSON-deserialized on average, even when more *pages* are touched), so this is a "
-        "page-I/O finding, not a wall-clock one."
+        f"Index p50 latency was lower than scan's in {n_lat_index_wins} of {n_cells} (group, scale) "
+        "cells. LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` "
+        "fetches and JSON-deserializes every predicate-matching row before truncating to LIMIT), so cost "
+        "tracks predicate selectivity x corpus size, not the requested result count. The composite index "
+        "is not clustered with the heap, so RIDs returned in (media_type, taxon_group, timestamp) order "
+        "touch heap pages in close to random order. See `results/workload2_page_requests_vs_selectivity.png`."
     )
-
     return lines
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workload2-only", action="store_true",
-                         help="rerun only workload 2 (structured query), at all four scale "
-                              "checkpoints in a scratch database, leaving every other workload's "
-                              "results untouched")
+                        help="rerun only workload 2 (structured query) against the existing scale "
+                             "catalogs, leaving every other workload's results untouched")
     parser.add_argument("--per-row-cost-only", action="store_true",
-                         help="recompute results/per_row_cost.csv from the existing "
-                              "workload3/workload5/dataset_stats CSVs -- no database access, no rerun")
+                        help="recompute results/per_row_cost.csv from the existing "
+                             "workload3/workload5/dataset_stats CSVs -- no database access, no rerun")
     args = parser.parse_args()
     if args.workload2_only:
         run_workload2_only()
     elif args.per_row_cost_only:
-        wl3 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload3_exact_similarity.csv"))
-        wl5 = read_csv_numeric(os.path.join(RESULTS_DIR, "workload5_hybrid.csv"))
-        stats = read_csv_numeric(os.path.join(RESULTS_DIR, "dataset_stats.csv"))
-        rows = compute_per_row_cost(wl3, wl5, stats)
+        r = load_results()
+        rows = compute_per_row_cost(r["wl3"], r["wl5"], r["stats"])
         write_csv(os.path.join(RESULTS_DIR, "per_row_cost.csv"), rows)
         print(f"wrote results/per_row_cost.csv ({len(rows)} rows)")
     else:

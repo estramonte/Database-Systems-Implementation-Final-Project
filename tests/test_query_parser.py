@@ -16,10 +16,10 @@ def test_delete_query():
 
 
 def test_find_with_where_and_limit():
-    q = parse_query("FIND IMAGE WHERE camera = 'drone' LIMIT 20")
+    q = parse_query("FIND IMAGE WHERE taxon_group = 'Amphibia' LIMIT 20")
     assert q == FindQuery(
         media_type="image",
-        predicates=[Predicate(field="camera", op="=", value="drone")],
+        predicates=[Predicate(field="taxon_group", op="=", value="Amphibia")],
         similar_to=None,
         limit=20,
     )
@@ -51,11 +51,11 @@ def test_find_video_parses_syntactically():
 
 def test_find_multiple_predicates_and_similar_to():
     q = parse_query(
-        "FIND AUDIO WHERE speaker = 'unknown' AND timestamp >= '2026-01-01' "
+        "FIND AUDIO WHERE taxon_group = 'Unknown' AND timestamp >= '2026-01-01' "
         "SIMILAR TO 'sample.wav' LIMIT 5"
     )
     assert q.predicates == [
-        Predicate(field="speaker", op="=", value="unknown"),
+        Predicate(field="taxon_group", op="=", value="Unknown"),
         Predicate(field="timestamp", op=">=", value="2026-01-01"),
     ]
     assert q.similar_to == SimilarToFile(path="sample.wav")
@@ -73,7 +73,7 @@ def test_all_comparison_operators_accepted():
     "FIND",
     "FIND BANANA",
     "FIND IMAGE WHERE",
-    "FIND IMAGE WHERE camera ~ 'drone'",
+    "FIND IMAGE WHERE taxon_group ~ 'Amphibia'",
     "FIND IMAGE LIMIT",
     "FIND IMAGE LIMIT 3.5",
     "GET",
@@ -91,7 +91,7 @@ def test_malformed_queries_raise_query_error_not_traceback(text):
 
 
 def test_case_insensitive_keywords():
-    q = parse_query("find image where camera = 'drone' limit 5")
+    q = parse_query("find image where taxon_group = 'Amphibia' limit 5")
     assert q.media_type == "image"
     assert q.limit == 5
 

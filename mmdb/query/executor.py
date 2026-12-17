@@ -54,7 +54,9 @@ def _metadata_candidates(query: FindQuery, engine, use_index: bool):
     if use_index:
         taxon_group = next(p.value for p in query.predicates if p.field == INDEXED_FIELD and p.op == "=")
         ts_low, ts_high, low_incl, high_incl = _extract_timestamp_bounds(query.predicates)
-        rids = engine.taxon_group_ts_index.rids_for_taxon_group(taxon_group, ts_low, ts_high, low_incl, high_incl)
+        rids = engine.taxon_group_ts_index.rids_for_taxon_group(
+            media_code, taxon_group, ts_low, ts_high, low_incl, high_incl,
+        )
         examined = len(rids)
         for rid in rids:
             raw = engine.catalog.heap.get(rid)
