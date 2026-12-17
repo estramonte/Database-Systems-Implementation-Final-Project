@@ -22,15 +22,23 @@ class PlanChoice:
     reason: str
 
 
+# The string half of the composite (taxon_group, timestamp) B+ tree key.
+INDEXED_FIELD = "taxon_group"
+
+
 def predicates_support_index(predicates) -> bool:
-    return any(p.field == "camera" and p.op == "=" for p in predicates)
+    return any(p.field == INDEXED_FIELD and p.op == "=" for p in predicates)
 
 
 def estimate_selectivity(predicates, engine, media_type: str) -> float:
     """Product of per-equality-predicate match fractions, using the
     catalog's per-value live counts. Range predicates aren't represented
     by point counts, so they contribute no narrowing to this estimate --
-    documented simplification."""
+    documented simplification.
+
+    Numerator and denominator both count only objects of `media_type`:
+    a field shared by images and audio (e.g. taxon_group) must not let the
+    other media type's matches inflate the estimate."""
     total = engine.catalog.value_counts["media_type"].get(media_type, 0)
     if total == 0:
         return 1.0
@@ -39,7 +47,7 @@ def estimate_selectivity(predicates, engine, media_type: str) -> float:
         if p.op != "=":
             continue
         value = coerce_value(p.field, p.value)
-        count = engine.catalog.value_counts.get(p.field, {}).get(value, 0)
+        count = engine.catalog.value_counts_by_media[media_type].get(p.field, {}).get(value, 0)
         selectivity *= count / total
     return selectivity
 
@@ -59,7 +67,7 @@ def plan_find(query: FindQuery, engine) -> PlanChoice:
 
     if has_pred and not has_sim:
         if predicates_support_index(query.predicates):
-            return PlanChoice("index", "WHERE camera = '...' is covered by the (camera, timestamp) B+ tree")
+            return PlanChoice("index", "WHERE taxon_group = '...' is covered by the (taxon_group, timestamp) B+ tree")
         return PlanChoice("scan", "WHERE predicate(s) not covered by any index: full metadata scan")
 
     if has_sim and not has_pred:
@@ -97,7 +105,7 @@ def _forced_plan(query: FindQuery, engine, has_pred: bool, has_sim: bool) -> Pla
         if has_sim:
             raise QueryError("'.set strategy index' has no similarity step, but this query has SIMILAR TO")
         if not predicates_support_index(query.predicates):
-            raise QueryError("'.set strategy index' requires a WHERE camera = '...' predicate")
+            raise QueryError("'.set strategy index' requires a WHERE taxon_group = '...' predicate")
         return PlanChoice("index", reason)
 
     if s in ("exact", "ann"):

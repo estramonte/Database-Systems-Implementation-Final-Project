@@ -7,8 +7,8 @@ import time
 import numpy as np
 
 from mmdb.btree.btree import BPlusTree
-from mmdb.btree.indexes import CameraTimestampIndex, ObjectIdIndex
-from mmdb.btree.keys import CAMERA_TIMESTAMP_KEY_SIZE, OBJECT_ID_KEY_SIZE
+from mmdb.btree.indexes import ObjectIdIndex, TaxonGroupTimestampIndex
+from mmdb.btree.keys import OBJECT_ID_KEY_SIZE, TAXON_GROUP_TIMESTAMP_KEY_SIZE
 from mmdb.catalog import Catalog
 from mmdb.config import (
     CATALOG_DIR, DEFAULT_BUFFER_POOL_CAPACITY, HYBRID_SELECTIVITY_THRESHOLD,
@@ -39,12 +39,12 @@ class Engine:
         self.object_id_index = ObjectIdIndex(
             BPlusTree(self.bp, "oid", os.path.join(index_dir, "object_id.btree"), key_size=OBJECT_ID_KEY_SIZE)
         )
-        self.camera_ts_index = CameraTimestampIndex(
-            BPlusTree(self.bp, "cam_ts", os.path.join(index_dir, "camera_timestamp.btree"),
-                      key_size=CAMERA_TIMESTAMP_KEY_SIZE)
+        self.taxon_group_ts_index = TaxonGroupTimestampIndex(
+            BPlusTree(self.bp, "taxon_ts", os.path.join(index_dir, "taxon_group_timestamp.btree"),
+                      key_size=TAXON_GROUP_TIMESTAMP_KEY_SIZE)
         )
         self.catalog.register_index(self.object_id_index)
-        self.catalog.register_index(self.camera_ts_index)
+        self.catalog.register_index(self.taxon_group_ts_index)
 
         self.ann_indexes: dict[tuple[int, str], ANNIndex] = {}
         self.active_ann_config = "A"

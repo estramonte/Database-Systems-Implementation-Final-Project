@@ -12,7 +12,7 @@ import numpy as np
 from mmdb.catalog import record_to_dict
 from mmdb.config import MEDIA_TYPE_CODES
 from mmdb.query.ast import FindQuery
-from mmdb.query.planner import predicates_support_index
+from mmdb.query.planner import INDEXED_FIELD, predicates_support_index
 from mmdb.query.predicates import coerce_value, matches
 from mmdb.storage.catalog_record import CatalogRecord
 from mmdb.vectorsearch.exact import exact_topk
@@ -52,9 +52,9 @@ def _metadata_candidates(query: FindQuery, engine, use_index: bool):
     records = []
 
     if use_index:
-        camera = next(p.value for p in query.predicates if p.field == "camera" and p.op == "=")
+        taxon_group = next(p.value for p in query.predicates if p.field == INDEXED_FIELD and p.op == "=")
         ts_low, ts_high, low_incl, high_incl = _extract_timestamp_bounds(query.predicates)
-        rids = engine.camera_ts_index.rids_for_camera(camera, ts_low, ts_high, low_incl, high_incl)
+        rids = engine.taxon_group_ts_index.rids_for_taxon_group(taxon_group, ts_low, ts_high, low_incl, high_incl)
         examined = len(rids)
         for rid in rids:
             raw = engine.catalog.heap.get(rid)

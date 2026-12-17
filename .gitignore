@@ -23,3 +23,7 @@ report/*.out
 
 # OS
 .DS_Store
+
+# Fetched/derived data, held-out query media, and long-job logs
+logs/
+queries/

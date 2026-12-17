@@ -3,8 +3,11 @@ query language, plus `.set` for strategy/ANN-config overrides and
 `EXPLAIN <query>` for inspecting the planner's choice without running it.
 """
 
+import argparse
+import os
 import sys
 
+from mmdb.config import SCALES, SCALES_DIR
 from mmdb.engine import VALID_STRATEGIES, Engine
 from mmdb.query.errors import QueryError
 from mmdb.query.result import QueryResult
@@ -116,7 +119,18 @@ def run_repl(engine: Engine, input_stream=None) -> None:
 
 
 def main() -> None:
-    engine = Engine()
+    parser = argparse.ArgumentParser(description="mmdb query REPL")
+    parser.add_argument("--scale", choices=sorted(SCALES, key=SCALES.get), default=None,
+                        help="open the catalog built by `scripts/ingest.py --scale ...` "
+                             "(default: data/catalog + data/indexes)")
+    args = parser.parse_args()
+    if args.scale:
+        scale_dir = os.path.join(SCALES_DIR, args.scale)
+        if not os.path.isdir(scale_dir):
+            sys.exit(f"no catalog at {scale_dir}; run: python scripts/ingest.py --scale {args.scale}")
+        engine = Engine(catalog_dir=os.path.join(scale_dir, "catalog"), index_dir=os.path.join(scale_dir, "indexes"))
+    else:
+        engine = Engine()
     try:
         run_repl(engine)
     finally:

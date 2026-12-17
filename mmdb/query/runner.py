@@ -24,7 +24,7 @@ VECTOR_PLANS = set(PLAN_RUNNERS_WITH_VECTOR)
 def embed_file(path: str, media_type: str, engine) -> tuple:
     """Embed a file for SIMILAR TO 'path'. Returns (vector, embedding_ms).
     Public so callers that issue many queries against the same file (the
-    benchmark, across strategies/cameras) can embed once and reuse it."""
+    benchmark, across strategies/taxon groups) can embed once and reuse it."""
     embedder = engine.catalog.image_embedder if media_type == "image" else engine.catalog.audio_embedder
     t0 = time.perf_counter()
     try:
@@ -124,7 +124,7 @@ def run_planned_find(query: FindQuery, engine, plan: PlanChoice, query_vector=No
     """Execute an already-planned FIND, given a precomputed query vector
     when the plan needs one. Split out from `_run_find` so a caller doing
     many queries against the *same* SIMILAR TO target (as the benchmark
-    does, across strategies/cameras) can embed it once and reuse the
+    does, across strategies/taxon groups) can embed it once and reuse the
     vector, instead of paying CPU CLIP/MFCC inference again per call.
     """
     bp = engine.catalog.bp

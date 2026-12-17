@@ -59,7 +59,7 @@ def main() -> None:
 
     # Split into metadata path and vector path
     box(ax, (0.3, 7.6), 4, 1.3,
-               "Metadata path\nB+ trees (mmdb/btree/)\nobject_id  |  (camera, timestamp)",
+               "Metadata path\nB+ trees (mmdb/btree/)\nobject_id  |  (taxon_group, timestamp)",
                COLORS["catalog"], fontsize=8.5)
     box(ax, (5.7, 7.6), 4, 1.3,
               "Vector path\nVectorStore (mmap f32) + exact cosine scan\nhnswlib ANN, configs A / B (mmdb/vectorsearch/)",
@@ -81,8 +81,8 @@ def main() -> None:
 
     # Disk
     box(ax, (0.3, 1.6), 9.4, 1.6,
-               "Disk (data/)\ncatalog.heap  |  image.vec, audio.vec  |  object_id.btree, camera_timestamp.btree\n"
-               "ann_image_{A,B}.hnsw, ann_audio_{A,B}.hnsw  |  media/image/*.png, media/audio/*.wav",
+               "Disk (data/)\ncatalog.heap  |  image.vec, audio.vec  |  object_id.btree, taxon_group_timestamp.btree\n"
+               "ann_image_{A,B}.hnsw, ann_audio_{A,B}.hnsw  |  media/image/*.jpg, media/audio/*.{mp3,wav}",
                "#f6f6f6", fontsize=8)
     arrow(ax, (5, 4.1), (5, 3.2))
     # ANN indexes bypass the buffer pool entirely (hnswlib owns its own memory)
