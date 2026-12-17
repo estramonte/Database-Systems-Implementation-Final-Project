@@ -67,7 +67,7 @@ class BPlusTree:
     # -- search -------------------------------------------------------------
     def search(self, key: bytes) -> list[bytes]:
         """All values stored under an exact key (usually 0 or 1 entries,
-        but duplicate keys -- e.g. two objects sharing a (camera,
+        but duplicate keys -- e.g. two objects sharing a (media_type, taxon_group,
         timestamp) -- are supported)."""
         _, leaf, _ = self._find_leaf(key)
         lo = bisect.bisect_left(leaf.keys, key)

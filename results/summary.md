@@ -1,168 +1,165 @@
 # Results Summary
 
-Generated entirely by `scripts/benchmark.py`; see `results/*.csv` for raw numbers and `results/environment.json` for hardware/software versions.
+Generated entirely by `scripts/benchmark.py`; see `results/*.csv` for raw numbers and `results/environment.json` for hardware/software versions. All objects are real (iNaturalist photos, Xeno-canto clips); the image checkpoints are nested subsets of one fetched pool, and the audio set is the same at every checkpoint. Workloads are image-only.
 
 ## Dataset at each scale checkpoint
 
-| scale | total objects | images | audio | synthetic images | embeddings | storage (MB) |
-|---|---|---|---|---|---|---|
-| 7k | 6760 | 4880 | 1880 | 0 | 6760 | 876.1 |
-| 25k | 25000 | 23120 | 1880 | 18240 | 25000 | 999.5 |
-| 50k | 50000 | 48120 | 1880 | 43240 | 50000 | 1168.5 |
-| 100k | 100000 | 98120 | 1880 | 93240 | 100000 | 1506.5 |
+| scale | total objects | images | audio | embeddings | metadata (KB) | storage (MB) | audio clips excluded (> 60 s) |
+|---|---|---|---|---|---|---|---|
+| 5k | 7267 | 5000 | 2267 | 7267 | 950.1 | 1928.9 | 738 |
+| 10k | 12267 | 10000 | 2267 | 12267 | 1557.8 | 2160.1 | 738 |
+| 25k | 27267 | 25000 | 2267 | 27267 | 3383.0 | 2852.0 | 738 |
 
 ## Section 12 results table (exact scan / ANN A / ANN B / filter-first / vector-first)
 
 | scale | method | p50 (ms) | p95 (ms) | Recall@10 | notes |
 |---|---|---|---|---|---|
-| 7k | Exact scan | 1.468 | 5.229 | 1.000 | baseline, 4880 candidates examined |
-| 25k | Exact scan | 9.173 | 19.051 | 1.000 | baseline, 23120 candidates examined |
-| 50k | Exact scan | 22.049 | 43.213 | 1.000 | baseline, 48120 candidates examined |
-| 100k | Exact scan | 41.436 | 82.549 | 1.000 | baseline, 98120 candidates examined |
-| 7k | ANN config A | 0.308 | 0.765 | 0.996 | vs. exact |
-| 7k | ANN config B | 0.893 | 1.736 | 1.000 | vs. exact |
-| 25k | ANN config A | 0.640 | 1.364 | 0.996 | vs. exact |
-| 25k | ANN config B | 1.124 | 2.510 | 1.000 | vs. exact |
-| 50k | ANN config A | 0.820 | 1.905 | 0.993 | vs. exact |
-| 50k | ANN config B | 1.520 | 2.679 | 1.000 | vs. exact |
-| 100k | ANN config A | 0.967 | 3.344 | 0.985 | vs. exact |
-| 100k | ANN config B | 2.299 | 4.152 | 1.000 | vs. exact |
-| 7k | filter_first (camera=spycam) | 0.089 | 0.094 | 1.000 | selectivity=0.0008, 100.0% returned <k |
-| 7k | vector_first (camera=spycam) | 61.060 | 70.949 | 1.000 | selectivity=0.0008, 100.0% returned <k |
-| 7k | filter_first (camera=dashcam) | 0.470 | 1.460 | 1.000 | selectivity=0.0137, 0.0% returned <k |
-| 7k | vector_first (camera=dashcam) | 14.080 | 22.215 | 1.000 | selectivity=0.0137, 0.0% returned <k |
-| 7k | filter_first (camera=drone) | 3.107 | 8.977 | 1.000 | selectivity=0.1105, 0.0% returned <k |
-| 7k | vector_first (camera=drone) | 3.508 | 7.041 | 1.000 | selectivity=0.1105, 0.0% returned <k |
-| 7k | filter_first (camera=tablet) | 17.074 | 28.429 | 1.000 | selectivity=0.3709, 0.0% returned <k |
-| 7k | vector_first (camera=tablet) | 1.834 | 4.619 | 0.998 | selectivity=0.3709, 0.0% returned <k |
-| 7k | filter_first (camera=phone) | 23.299 | 36.099 | 1.000 | selectivity=0.5041, 0.0% returned <k |
-| 7k | vector_first (camera=phone) | 1.539 | 5.006 | 1.000 | selectivity=0.5041, 0.0% returned <k |
-| 25k | filter_first (camera=spycam) | 0.208 | 0.217 | 1.000 | selectivity=0.0007, 0.0% returned <k |
-| 25k | vector_first (camera=spycam) | 262.338 | 277.442 | 1.000 | selectivity=0.0007, 0.0% returned <k |
-| 25k | filter_first (camera=dashcam) | 2.393 | 5.669 | 1.000 | selectivity=0.0113, 0.0% returned <k |
-| 25k | vector_first (camera=dashcam) | 20.383 | 28.421 | 1.000 | selectivity=0.0113, 0.0% returned <k |
-| 25k | filter_first (camera=drone) | 20.599 | 30.026 | 1.000 | selectivity=0.1011, 0.0% returned <k |
-| 25k | vector_first (camera=drone) | 5.342 | 9.907 | 1.000 | selectivity=0.1011, 0.0% returned <k |
-| 25k | filter_first (camera=tablet) | 82.473 | 207.671 | 1.000 | selectivity=0.3872, 0.0% returned <k |
-| 25k | vector_first (camera=tablet) | 2.808 | 6.028 | 0.998 | selectivity=0.3872, 0.0% returned <k |
-| 25k | filter_first (camera=phone) | 121.264 | 274.772 | 1.000 | selectivity=0.4997, 0.0% returned <k |
-| 25k | vector_first (camera=phone) | 2.314 | 5.817 | 1.000 | selectivity=0.4997, 0.0% returned <k |
-| 50k | filter_first (camera=spycam) | 0.664 | 3.207 | 1.000 | selectivity=0.0009, 0.0% returned <k |
-| 50k | vector_first (camera=spycam) | 363.509 | 478.583 | 0.980 | selectivity=0.0009, 0.0% returned <k |
-| 50k | filter_first (camera=dashcam) | 3.912 | 10.348 | 1.000 | selectivity=0.0107, 0.0% returned <k |
-| 50k | vector_first (camera=dashcam) | 25.269 | 37.995 | 0.997 | selectivity=0.0107, 0.0% returned <k |
-| 50k | filter_first (camera=drone) | 57.503 | 184.633 | 1.000 | selectivity=0.1010, 0.0% returned <k |
-| 50k | vector_first (camera=drone) | 7.394 | 13.903 | 1.000 | selectivity=0.1010, 0.0% returned <k |
-| 50k | filter_first (camera=tablet) | 267.043 | 426.289 | 1.000 | selectivity=0.3909, 0.0% returned <k |
-| 50k | vector_first (camera=tablet) | 4.132 | 8.767 | 0.998 | selectivity=0.3909, 0.0% returned <k |
-| 50k | filter_first (camera=phone) | 301.274 | 477.277 | 1.000 | selectivity=0.4966, 0.0% returned <k |
-| 50k | vector_first (camera=phone) | 3.495 | 7.566 | 1.000 | selectivity=0.4966, 0.0% returned <k |
-| 100k | filter_first (camera=spycam) | 0.619 | 2.230 | 1.000 | selectivity=0.0009, 0.0% returned <k |
-| 100k | vector_first (camera=spycam) | 489.129 | 850.108 | 0.975 | selectivity=0.0009, 0.0% returned <k |
-| 100k | filter_first (camera=dashcam) | 14.491 | 25.957 | 1.000 | selectivity=0.0103, 0.0% returned <k |
-| 100k | vector_first (camera=dashcam) | 43.457 | 62.374 | 0.997 | selectivity=0.0103, 0.0% returned <k |
-| 100k | filter_first (camera=drone) | 135.534 | 276.442 | 1.000 | selectivity=0.1000, 0.0% returned <k |
-| 100k | vector_first (camera=drone) | 11.694 | 18.298 | 1.000 | selectivity=0.1000, 0.0% returned <k |
-| 100k | filter_first (camera=tablet) | 498.832 | 722.410 | 1.000 | selectivity=0.3920, 0.0% returned <k |
-| 100k | vector_first (camera=tablet) | 6.642 | 12.788 | 0.998 | selectivity=0.3920, 0.0% returned <k |
-| 100k | filter_first (camera=phone) | 591.895 | 750.262 | 1.000 | selectivity=0.4968, 0.0% returned <k |
-| 100k | vector_first (camera=phone) | 4.807 | 11.418 | 1.000 | selectivity=0.4968, 0.0% returned <k |
+| 5k | Exact scan | 1.164 | 2.650 | 1.000 | baseline, 5000 candidates examined |
+| 10k | Exact scan | 5.079 | 10.279 | 1.000 | baseline, 10000 candidates examined |
+| 25k | Exact scan | 9.714 | 15.336 | 1.000 | baseline, 25000 candidates examined |
+| 5k | ANN config A | 0.533 | 1.088 | 1.000 | vs. exact |
+| 5k | ANN config B | 1.372 | 2.003 | 1.000 | vs. exact |
+| 10k | ANN config A | 0.678 | 1.534 | 0.995 | vs. exact |
+| 10k | ANN config B | 1.444 | 2.602 | 1.000 | vs. exact |
+| 25k | ANN config A | 0.834 | 4.008 | 0.989 | vs. exact |
+| 25k | ANN config B | 1.381 | 4.983 | 1.000 | vs. exact |
+| 5k | filter_first (taxon_group=Amphibia) | 0.256 | 0.518 | 1.000 | selectivity=0.0046, 0.0% returned <k |
+| 5k | vector_first (taxon_group=Amphibia) | 36.059 | 68.993 | 1.000 | selectivity=0.0046, 0.0% returned <k |
+| 5k | filter_first (taxon_group=Actinopterygii) | 0.417 | 1.056 | 1.000 | selectivity=0.0104, 0.0% returned <k |
+| 5k | vector_first (taxon_group=Actinopterygii) | 36.603 | 74.252 | 1.000 | selectivity=0.0104, 0.0% returned <k |
+| 5k | filter_first (taxon_group=Mammalia) | 0.992 | 2.955 | 1.000 | selectivity=0.0304, 0.0% returned <k |
+| 5k | vector_first (taxon_group=Mammalia) | 20.036 | 56.370 | 1.000 | selectivity=0.0304, 0.0% returned <k |
+| 5k | filter_first (taxon_group=Mollusca) | 1.563 | 4.879 | 1.000 | selectivity=0.0484, 0.0% returned <k |
+| 5k | vector_first (taxon_group=Mollusca) | 20.841 | 39.297 | 1.000 | selectivity=0.0484, 0.0% returned <k |
+| 5k | filter_first (taxon_group=Insecta) | 4.589 | 11.559 | 1.000 | selectivity=0.1476, 0.0% returned <k |
+| 5k | vector_first (taxon_group=Insecta) | 13.354 | 29.951 | 1.000 | selectivity=0.1476, 0.0% returned <k |
+| 5k | filter_first (taxon_group=Aves) | 16.200 | 24.617 | 1.000 | selectivity=0.3112, 0.0% returned <k |
+| 5k | vector_first (taxon_group=Aves) | 3.899 | 31.646 | 1.000 | selectivity=0.3112, 0.0% returned <k |
+| 5k | filter_first (taxon_group=Plantae) | 22.727 | 31.449 | 1.000 | selectivity=0.3376, 0.0% returned <k |
+| 5k | vector_first (taxon_group=Plantae) | 11.374 | 43.164 | 1.000 | selectivity=0.3376, 0.0% returned <k |
+| 10k | filter_first (taxon_group=Amphibia) | 0.376 | 1.150 | 1.000 | selectivity=0.0046, 0.0% returned <k |
+| 10k | vector_first (taxon_group=Amphibia) | 71.380 | 102.782 | 1.000 | selectivity=0.0046, 0.0% returned <k |
+| 10k | filter_first (taxon_group=Actinopterygii) | 0.734 | 2.132 | 1.000 | selectivity=0.0106, 0.0% returned <k |
+| 10k | vector_first (taxon_group=Actinopterygii) | 70.959 | 97.276 | 1.000 | selectivity=0.0106, 0.0% returned <k |
+| 10k | filter_first (taxon_group=Mammalia) | 2.073 | 5.973 | 1.000 | selectivity=0.0332, 0.0% returned <k |
+| 10k | vector_first (taxon_group=Mammalia) | 22.467 | 76.637 | 1.000 | selectivity=0.0332, 0.0% returned <k |
+| 10k | filter_first (taxon_group=Mollusca) | 3.116 | 8.887 | 1.000 | selectivity=0.0486, 0.0% returned <k |
+| 10k | vector_first (taxon_group=Mollusca) | 38.719 | 61.288 | 1.000 | selectivity=0.0486, 0.0% returned <k |
+| 10k | filter_first (taxon_group=Insecta) | 15.475 | 18.945 | 1.000 | selectivity=0.1500, 0.0% returned <k |
+| 10k | vector_first (taxon_group=Insecta) | 14.617 | 67.377 | 0.995 | selectivity=0.1500, 0.0% returned <k |
+| 10k | filter_first (taxon_group=Aves) | 29.746 | 43.522 | 1.000 | selectivity=0.3041, 0.0% returned <k |
+| 10k | vector_first (taxon_group=Aves) | 4.491 | 58.909 | 1.000 | selectivity=0.3041, 0.0% returned <k |
+| 10k | filter_first (taxon_group=Plantae) | 32.030 | 35.422 | 1.000 | selectivity=0.3392, 0.0% returned <k |
+| 10k | vector_first (taxon_group=Plantae) | 14.666 | 56.631 | 0.995 | selectivity=0.3392, 0.0% returned <k |
+| 25k | filter_first (taxon_group=Amphibia) | 0.920 | 2.758 | 1.000 | selectivity=0.0053, 0.0% returned <k |
+| 25k | vector_first (taxon_group=Amphibia) | 168.619 | 184.590 | 1.000 | selectivity=0.0053, 0.0% returned <k |
+| 25k | filter_first (taxon_group=Actinopterygii) | 1.911 | 6.935 | 1.000 | selectivity=0.0119, 0.0% returned <k |
+| 25k | vector_first (taxon_group=Actinopterygii) | 99.738 | 182.414 | 1.000 | selectivity=0.0119, 0.0% returned <k |
+| 25k | filter_first (taxon_group=Mammalia) | 7.248 | 13.962 | 1.000 | selectivity=0.0332, 0.0% returned <k |
+| 25k | vector_first (taxon_group=Mammalia) | 47.048 | 176.556 | 1.000 | selectivity=0.0332, 0.0% returned <k |
+| 25k | filter_first (taxon_group=Mollusca) | 12.377 | 15.409 | 1.000 | selectivity=0.0484, 0.0% returned <k |
+| 25k | vector_first (taxon_group=Mollusca) | 46.301 | 170.740 | 0.995 | selectivity=0.0484, 0.0% returned <k |
+| 25k | filter_first (taxon_group=Insecta) | 46.532 | 77.408 | 1.000 | selectivity=0.1444, 0.0% returned <k |
+| 25k | vector_first (taxon_group=Insecta) | 27.303 | 91.713 | 0.958 | selectivity=0.1444, 0.0% returned <k |
+| 25k | filter_first (taxon_group=Aves) | 89.315 | 185.966 | 1.000 | selectivity=0.3073, 0.0% returned <k |
+| 25k | vector_first (taxon_group=Aves) | 6.071 | 74.112 | 1.000 | selectivity=0.3073, 0.0% returned <k |
+| 25k | filter_first (taxon_group=Plantae) | 111.282 | 282.867 | 1.000 | selectivity=0.3382, 0.0% returned <k |
+| 25k | vector_first (taxon_group=Plantae) | 45.342 | 96.516 | 0.995 | selectivity=0.3382, 0.0% returned <k |
 
 ## Workload 1: indexed vs. full scan (point lookup)
 
 | scale | method | p50 (ms) | p95 (ms) | p50 cold page requests |
 |---|---|---|---|---|
-| 7k | index | 0.058 | 0.061 | 4.0 |
-| 7k | scan | 7.296 | 15.959 | 62.0 |
-| 25k | index | 0.103 | 0.350 | 4.0 |
-| 25k | scan | 52.476 | 86.036 | 455.0 |
-| 50k | index | 0.182 | 0.334 | 4.0 |
-| 50k | scan | 106.277 | 184.726 | 851.0 |
-| 100k | index | 0.238 | 0.292 | 5.0 |
-| 100k | scan | 175.951 | 345.008 | 1432.0 |
+| 5k | index | 0.062 | 0.154 | 4.0 |
+| 5k | scan | 10.244 | 17.838 | 120.0 |
+| 10k | index | 0.073 | 0.161 | 4.0 |
+| 10k | scan | 22.233 | 37.702 | 253.0 |
+| 25k | index | 0.112 | 0.252 | 4.0 |
+| 25k | scan | 47.457 | 95.022 | 529.0 |
 
-## Workload 2: indexed vs. full scan, per camera (structured query)
+## Workload 2: indexed vs. full scan, per taxon_group (structured query)
 
-Same 100 fixed timestamp thresholds reused for every camera and at every scale -- only camera (selectivity) and corpus size vary.
+`FIND IMAGE WHERE taxon_group = <g> AND timestamp >= <t> LIMIT 100`. The same 100 thresholds `t` (quantiles of the 25k pool's observation timestamps at fixed-seed random levels) are reused for every group and at every scale -- only taxon_group (selectivity) and corpus size vary.
 
-| scale | camera | selectivity | method | p50 (ms) | p95 (ms) | p50 cold page requests |
+| scale | taxon_group | selectivity | method | p50 (ms) | p95 (ms) | p50 cold page requests |
 |---|---|---|---|---|---|---|
-| 7k | spycam | 0.0008 | index | 0.055 | 0.070 | 5.0 |
-| 7k | spycam | 0.0008 | scan | 26.257 | 27.472 | 211.0 |
-| 7k | dashcam | 0.0137 | index | 0.216 | 0.400 | 33.0 |
-| 7k | dashcam | 0.0137 | scan | 26.318 | 27.210 | 211.0 |
-| 7k | drone | 0.1105 | index | 1.413 | 2.800 | 261.0 |
-| 7k | drone | 0.1105 | scan | 26.500 | 26.781 | 211.0 |
-| 7k | tablet | 0.3709 | index | 4.773 | 9.209 | 907.0 |
-| 7k | tablet | 0.3709 | scan | 26.881 | 27.210 | 211.0 |
-| 7k | phone | 0.5041 | index | 6.237 | 12.789 | 1193.0 |
-| 7k | phone | 0.5041 | scan | 26.990 | 27.356 | 211.0 |
-| 25k | spycam | 0.0007 | index | 0.117 | 0.153 | 13.0 |
-| 25k | spycam | 0.0007 | scan | 101.450 | 115.454 | 750.0 |
-| 25k | dashcam | 0.0113 | index | 0.752 | 1.447 | 124.0 |
-| 25k | dashcam | 0.0113 | scan | 100.544 | 102.522 | 750.0 |
-| 25k | drone | 0.1011 | index | 6.019 | 12.032 | 1132.0 |
-| 25k | drone | 0.1011 | scan | 100.848 | 101.698 | 750.0 |
-| 25k | tablet | 0.3872 | index | 24.210 | 49.517 | 4350.0 |
-| 25k | tablet | 0.3872 | scan | 103.033 | 105.986 | 750.0 |
-| 25k | phone | 0.4997 | index | 31.147 | 122.878 | 5536.0 |
-| 25k | phone | 0.4997 | scan | 104.094 | 109.749 | 750.0 |
-| 50k | spycam | 0.0009 | index | 0.197 | 0.280 | 27.0 |
-| 50k | spycam | 0.0009 | scan | 209.138 | 213.382 | 1487.0 |
-| 50k | dashcam | 0.0107 | index | 1.348 | 2.762 | 239.0 |
-| 50k | dashcam | 0.0107 | scan | 210.256 | 214.116 | 1487.0 |
-| 50k | drone | 0.1010 | index | 16.312 | 33.551 | 2366.0 |
-| 50k | drone | 0.1010 | scan | 211.484 | 221.827 | 1487.0 |
-| 50k | tablet | 0.3909 | index | 70.050 | 184.262 | 9096.0 |
-| 50k | tablet | 0.3909 | scan | 213.640 | 255.540 | 1487.0 |
-| 50k | phone | 0.4966 | index | 84.220 | 230.030 | 11424.0 |
-| 50k | phone | 0.4966 | scan | 217.394 | 309.508 | 1487.0 |
-| 100k | spycam | 0.0009 | index | 0.329 | 0.526 | 49.0 |
-| 100k | spycam | 0.0009 | scan | 426.082 | 435.719 | 2963.0 |
-| 100k | dashcam | 0.0103 | index | 2.629 | 7.294 | 479.0 |
-| 100k | dashcam | 0.0103 | scan | 421.560 | 427.536 | 2963.0 |
-| 100k | drone | 0.1000 | index | 39.661 | 102.754 | 4836.0 |
-| 100k | drone | 0.1000 | scan | 423.576 | 455.773 | 2963.0 |
-| 100k | tablet | 0.3920 | index | 158.431 | 347.892 | 18544.0 |
-| 100k | tablet | 0.3920 | scan | 430.700 | 527.643 | 2963.0 |
-| 100k | phone | 0.4968 | index | 197.988 | 443.415 | 23493.0 |
-| 100k | phone | 0.4968 | scan | 433.020 | 542.522 | 2963.0 |
+| 5k | Amphibia | 0.0046 | index | 0.097 | 0.180 | 10.0 |
+| 5k | Amphibia | 0.0046 | scan | 30.957 | 31.422 | 335.0 |
+| 5k | Actinopterygii | 0.0104 | index | 0.269 | 0.337 | 42.0 |
+| 5k | Actinopterygii | 0.0104 | scan | 31.121 | 31.666 | 335.0 |
+| 5k | Mammalia | 0.0304 | index | 0.582 | 0.880 | 93.0 |
+| 5k | Mammalia | 0.0304 | scan | 31.112 | 31.981 | 335.0 |
+| 5k | Mollusca | 0.0484 | index | 0.844 | 1.443 | 136.0 |
+| 5k | Mollusca | 0.0484 | scan | 31.009 | 31.408 | 335.0 |
+| 5k | Insecta | 0.1476 | index | 2.419 | 4.107 | 416.0 |
+| 5k | Insecta | 0.1476 | scan | 31.423 | 31.745 | 335.0 |
+| 5k | Aves | 0.3112 | index | 4.763 | 8.748 | 824.0 |
+| 5k | Aves | 0.3112 | scan | 31.671 | 33.281 | 335.0 |
+| 5k | Plantae | 0.3376 | index | 4.930 | 9.575 | 861.0 |
+| 5k | Plantae | 0.3376 | scan | 31.667 | 32.144 | 335.0 |
+| 10k | Amphibia | 0.0046 | index | 0.175 | 0.308 | 26.0 |
+| 10k | Amphibia | 0.0046 | scan | 53.179 | 54.483 | 555.0 |
+| 10k | Actinopterygii | 0.0106 | index | 0.510 | 0.673 | 82.0 |
+| 10k | Actinopterygii | 0.0106 | scan | 53.592 | 56.423 | 555.0 |
+| 10k | Mammalia | 0.0332 | index | 1.114 | 1.939 | 188.0 |
+| 10k | Mammalia | 0.0332 | scan | 53.651 | 54.321 | 555.0 |
+| 10k | Mollusca | 0.0486 | index | 1.690 | 2.743 | 284.0 |
+| 10k | Mollusca | 0.0486 | scan | 53.618 | 54.084 | 555.0 |
+| 10k | Insecta | 0.1500 | index | 4.847 | 8.668 | 841.0 |
+| 10k | Insecta | 0.1500 | scan | 54.229 | 55.224 | 555.0 |
+| 10k | Aves | 0.3041 | index | 9.506 | 17.550 | 1623.0 |
+| 10k | Aves | 0.3041 | scan | 54.769 | 55.612 | 555.0 |
+| 10k | Plantae | 0.3392 | index | 10.062 | 20.063 | 1714.0 |
+| 10k | Plantae | 0.3392 | scan | 54.976 | 56.331 | 555.0 |
+| 25k | Amphibia | 0.0053 | index | 0.461 | 0.840 | 70.0 |
+| 25k | Amphibia | 0.0053 | scan | 127.938 | 145.765 | 1219.0 |
+| 25k | Actinopterygii | 0.0119 | index | 1.275 | 1.807 | 206.0 |
+| 25k | Actinopterygii | 0.0119 | scan | 127.915 | 139.958 | 1219.0 |
+| 25k | Mammalia | 0.0332 | index | 2.601 | 4.768 | 447.0 |
+| 25k | Mammalia | 0.0332 | scan | 127.692 | 137.196 | 1219.0 |
+| 25k | Mollusca | 0.0484 | index | 4.061 | 7.040 | 699.0 |
+| 25k | Mollusca | 0.0484 | scan | 126.791 | 129.697 | 1219.0 |
+| 25k | Insecta | 0.1444 | index | 14.603 | 25.968 | 2053.0 |
+| 25k | Insecta | 0.1444 | scan | 129.529 | 161.430 | 1219.0 |
+| 25k | Aves | 0.3073 | index | 29.482 | 62.027 | 4120.0 |
+| 25k | Aves | 0.3073 | scan | 129.548 | 137.637 | 1219.0 |
+| 25k | Plantae | 0.3382 | index | 30.798 | 99.564 | 4161.0 |
+| 25k | Plantae | 0.3382 | scan | 130.142 | 136.257 | 1219.0 |
 
 See `results/workload5_hybrid.png` for the filter-first/vector-first crossover and `results/workload4_recall.png` for ANN recall across scales.
 
 ## Observations
 
-**The hybrid crossover point moves as the corpus grows.** For each scale, the lowest-selectivity camera where vector-first's p50 beats filter-first's p50:
-- 7k: `tablet` (selectivity=0.3709) -- filter_first 17.07ms, vector_first 1.83ms
-- 25k: `drone` (selectivity=0.1011) -- filter_first 20.60ms, vector_first 5.34ms
-- 50k: `drone` (selectivity=0.1010) -- filter_first 57.50ms, vector_first 7.39ms
-- 100k: `drone` (selectivity=0.1000) -- filter_first 135.53ms, vector_first 11.69ms
+**Hybrid crossover bracket (workload 5).** Per scale, ordered by selectivity: the highest-selectivity group where filter-first's p50 is no worse than vector-first's, and the next group, where vector-first wins:
+- 5k: filter-first wins through `Insecta` (0.1476), vector-first wins from `Aves` (0.3112) -- crossover bracketed in (0.1476, 0.3112]
+- 10k: filter-first wins through `Mollusca` (0.0486), vector-first wins from `Insecta` (0.1500) -- crossover bracketed in (0.0486, 0.1500]
+- 25k: filter-first wins through `Mollusca` (0.0484), vector-first wins from `Insecta` (0.1444) -- crossover bracketed in (0.0484, 0.1444]
 
-**The composite index reads fewer cold pages than a full scan only below a certain selectivity.** p50 cold page requests, index vs. scan, per camera, workload 2 (structured query), every scale (same fixed timestamp thresholds reused for every camera/scale):
-- 7k, `spycam` (selectivity=0.0008): index 5 pages, scan 211 pages -- index wins
-- 7k, `dashcam` (selectivity=0.0137): index 33 pages, scan 211 pages -- index wins
-- 7k, `drone` (selectivity=0.1105): index 261 pages, scan 211 pages -- scan wins
-- 7k, `tablet` (selectivity=0.3709): index 907 pages, scan 211 pages -- scan wins
-- 7k, `phone` (selectivity=0.5041): index 1193 pages, scan 211 pages -- scan wins
-- 25k, `spycam` (selectivity=0.0007): index 13 pages, scan 750 pages -- index wins
-- 25k, `dashcam` (selectivity=0.0113): index 124 pages, scan 750 pages -- index wins
-- 25k, `drone` (selectivity=0.1011): index 1132 pages, scan 750 pages -- scan wins
-- 25k, `tablet` (selectivity=0.3872): index 4350 pages, scan 750 pages -- scan wins
-- 25k, `phone` (selectivity=0.4997): index 5536 pages, scan 750 pages -- scan wins
-- 50k, `spycam` (selectivity=0.0009): index 27 pages, scan 1487 pages -- index wins
-- 50k, `dashcam` (selectivity=0.0107): index 239 pages, scan 1487 pages -- index wins
-- 50k, `drone` (selectivity=0.1010): index 2366 pages, scan 1487 pages -- scan wins
-- 50k, `tablet` (selectivity=0.3909): index 9096 pages, scan 1487 pages -- scan wins
-- 50k, `phone` (selectivity=0.4966): index 11424 pages, scan 1487 pages -- scan wins
-- 100k, `spycam` (selectivity=0.0009): index 49 pages, scan 2963 pages -- index wins
-- 100k, `dashcam` (selectivity=0.0103): index 479 pages, scan 2963 pages -- index wins
-- 100k, `drone` (selectivity=0.1000): index 4836 pages, scan 2963 pages -- scan wins
-- 100k, `tablet` (selectivity=0.3920): index 18544 pages, scan 2963 pages -- scan wins
-- 100k, `phone` (selectivity=0.4968): index 23493 pages, scan 2963 pages -- scan wins
+**Index vs. scan cold page requests (workload 2), per taxon_group:**
+- 5k, `Amphibia` (selectivity=0.0046): index 10 pages, scan 335 pages -- index wins
+- 5k, `Actinopterygii` (selectivity=0.0104): index 42 pages, scan 335 pages -- index wins
+- 5k, `Mammalia` (selectivity=0.0304): index 93 pages, scan 335 pages -- index wins
+- 5k, `Mollusca` (selectivity=0.0484): index 136 pages, scan 335 pages -- index wins
+- 5k, `Insecta` (selectivity=0.1476): index 416 pages, scan 335 pages -- scan wins
+- 5k, `Aves` (selectivity=0.3112): index 824 pages, scan 335 pages -- scan wins
+- 5k, `Plantae` (selectivity=0.3376): index 861 pages, scan 335 pages -- scan wins
+- 10k, `Amphibia` (selectivity=0.0046): index 26 pages, scan 555 pages -- index wins
+- 10k, `Actinopterygii` (selectivity=0.0106): index 82 pages, scan 555 pages -- index wins
+- 10k, `Mammalia` (selectivity=0.0332): index 188 pages, scan 555 pages -- index wins
+- 10k, `Mollusca` (selectivity=0.0486): index 284 pages, scan 555 pages -- index wins
+- 10k, `Insecta` (selectivity=0.1500): index 841 pages, scan 555 pages -- scan wins
+- 10k, `Aves` (selectivity=0.3041): index 1623 pages, scan 555 pages -- scan wins
+- 10k, `Plantae` (selectivity=0.3392): index 1714 pages, scan 555 pages -- scan wins
+- 25k, `Amphibia` (selectivity=0.0053): index 70 pages, scan 1219 pages -- index wins
+- 25k, `Actinopterygii` (selectivity=0.0119): index 206 pages, scan 1219 pages -- index wins
+- 25k, `Mammalia` (selectivity=0.0332): index 447 pages, scan 1219 pages -- index wins
+- 25k, `Mollusca` (selectivity=0.0484): index 699 pages, scan 1219 pages -- index wins
+- 25k, `Insecta` (selectivity=0.1444): index 2053 pages, scan 1219 pages -- scan wins
+- 25k, `Aves` (selectivity=0.3073): index 4120 pages, scan 1219 pages -- scan wins
+- 25k, `Plantae` (selectivity=0.3382): index 4161 pages, scan 1219 pages -- scan wins
 
-**Selectivity below which the index reads fewer pages than the scan:** bracketed between the highest-selectivity camera where the index still wins and the lowest-selectivity camera where it doesn't, at each scale:
-- 7k: index wins through `dashcam` (selectivity=0.0137), scan wins from `drone` (selectivity=0.1105) -- crossover bracketed in (0.0137, 0.1105]
-- 25k: index wins through `dashcam` (selectivity=0.0113), scan wins from `drone` (selectivity=0.1011) -- crossover bracketed in (0.0113, 0.1011]
-- 50k: index wins through `dashcam` (selectivity=0.0107), scan wins from `drone` (selectivity=0.1010) -- crossover bracketed in (0.0107, 0.1010]
-- 100k: index wins through `dashcam` (selectivity=0.0103), scan wins from `drone` (selectivity=0.1000) -- crossover bracketed in (0.0103, 0.1000]
-See `results/workload2_page_requests_vs_selectivity.png` for the 100k picture: scan's page cost is flat (it always reads the whole heap regardless of camera), while the index's rises with selectivity and crosses the scan's line within the bracket above. LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` always fetches and JSON-deserializes every predicate-matching row before `_rows_from_records` truncates to LIMIT at the end), so cost tracks predicate selectivity x corpus size, not the requested result count. The composite index is also not clustered with the heap, so RIDs returned in (camera, timestamp) order touch heap pages in close to random order -- above the bracketed selectivity, that cost exceeds a plain sequential scan's. Latency is still lower with the index at every camera and scale tested (`results/workload2_structured_query.csv`'s p50_ms column -- fewer rows are JSON-deserialized on average, even when more *pages* are touched), so this is a page-I/O finding, not a wall-clock one.
+**Selectivity below which the index reads fewer pages than the scan (workload 2):**
+- 5k: index wins through `Mollusca` (selectivity=0.0484), scan wins from `Insecta` (selectivity=0.1476) -- crossover bracketed in (0.0484, 0.1476]
+- 10k: index wins through `Mollusca` (selectivity=0.0486), scan wins from `Insecta` (selectivity=0.1500) -- crossover bracketed in (0.0486, 0.1500]
+- 25k: index wins through `Mollusca` (selectivity=0.0484), scan wins from `Insecta` (selectivity=0.1444) -- crossover bracketed in (0.0484, 0.1444]
+Index p50 latency was lower than scan's in 21 of 21 (group, scale) cells. LIMIT is never pushed into either plan (`mmdb/query/executor.py:_metadata_candidates` fetches and JSON-deserializes every predicate-matching row before truncating to LIMIT), so cost tracks predicate selectivity x corpus size, not the requested result count. The composite index is not clustered with the heap, so RIDs returned in (media_type, taxon_group, timestamp) order touch heap pages in close to random order. See `results/workload2_page_requests_vs_selectivity.png`.

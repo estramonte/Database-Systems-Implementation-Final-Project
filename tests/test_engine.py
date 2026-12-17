@@ -358,3 +358,28 @@ def test_shared_index_answers_each_media_type_separately(engine_mixed_media):
         assert sorted(r["object_id"] for r in idx.rows) == sorted(expected)
         assert sorted(r["object_id"] for r in scan.rows) == sorted(expected)
         assert all(r["media_type"] == media.lower() for r in idx.rows)
+
+
+def test_image_index_lookup_never_reads_audio_entries(engine_mixed_media):
+    """The composite key leads with media_type, so FIND IMAGE ... taxon_group
+    range-scans only image entries: 4 examined, not 4 + 200 audio Aves."""
+    engine = engine_mixed_media
+    tree = engine.taxon_group_ts_index.tree
+    seen_keys = []
+    original = tree.range_scan
+
+    def recording_range_scan(*args, **kwargs):
+        for key, value in original(*args, **kwargs):
+            seen_keys.append(key)
+            yield key, value
+
+    tree.range_scan = recording_range_scan
+    try:
+        engine.set_strategy("index")
+        result = run_query("FIND IMAGE WHERE taxon_group = 'Aves' LIMIT 1000", engine)
+    finally:
+        tree.range_scan = original
+    assert len(result.rows) == 4
+    assert result.candidates_examined == 4
+    assert len(seen_keys) == 4
+    assert all(k[0] == MEDIA_TYPE_IMAGE for k in seen_keys)

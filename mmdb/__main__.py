@@ -28,6 +28,8 @@ Commands:
 
 
 def format_row(row: dict) -> str:
+    if "deleted" in row and "media_type" not in row:  # DELETE's result row
+        return f"  #{row['object_id']}  deleted={row['deleted']}"
     parts = [f"#{row['object_id']}", row["media_type"], row["physical_location"]]
     if "similarity" in row:
         parts.append(f"similarity={row['similarity']:.4f}")

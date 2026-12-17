@@ -6,7 +6,7 @@ Offsets within the fixed header:
     object_id     u64 BE   [0:8]
     media_type    u8       [8:9]
     deleted       u8       [9:10]   <- patched in place by DELETE
-    is_synthetic  u8       [10:11]
+    reserved      u8       [10:11]  (always 0; kept so the header layout is unchanged)
     size          u64 BE   [11:19]
     timestamp     i64 BE   [19:27]  (epoch seconds; stored unsigned, see note)
     vector_slot   i64 BE   [27:35]  (-1 if the object has no embedding)
@@ -47,7 +47,7 @@ class CatalogRecord:
     vector_slot: int
     metadata: dict = field(default_factory=dict)
     deleted: bool = False
-    is_synthetic: bool = False
+    reserved: bool = False
 
     def serialize(self) -> bytes:
         loc_bytes = self.physical_location.encode("utf-8")
@@ -56,7 +56,7 @@ class CatalogRecord:
         out[0:8] = _put_u64(self.object_id)
         out[8] = self.media_type
         out[9] = 1 if self.deleted else 0
-        out[10] = 1 if self.is_synthetic else 0
+        out[10] = 1 if self.reserved else 0
         out[11:19] = _put_u64(self.size)
         out[19:27] = _put_i64(self.timestamp)
         out[27:35] = _put_i64(self.vector_slot)
@@ -69,7 +69,7 @@ class CatalogRecord:
         object_id = _get_u64(buf, 0)
         media_type = buf[8]
         deleted = bool(buf[9])
-        is_synthetic = bool(buf[10])
+        reserved = bool(buf[10])
         size = _get_u64(buf, 11)
         timestamp = _get_i64(buf, 19)
         vector_slot = _get_i64(buf, 27)
@@ -90,5 +90,5 @@ class CatalogRecord:
             vector_slot=vector_slot,
             metadata=metadata,
             deleted=deleted,
-            is_synthetic=is_synthetic,
+            reserved=reserved,
         )

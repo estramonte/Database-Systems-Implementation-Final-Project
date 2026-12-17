@@ -162,12 +162,12 @@ def test_catalog_record_negative_vector_slot_and_flags():
         vector_slot=-1,
         metadata={},
         deleted=True,
-        is_synthetic=True,
+        reserved=True,
     )
     back = CatalogRecord.deserialize(rec.serialize())
     assert back.vector_slot == -1
     assert back.deleted is True
-    assert back.is_synthetic is True
+    assert back.reserved is True
 
 
 # -- vector store -----------------------------------------------------------

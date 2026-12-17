@@ -35,10 +35,12 @@ AUDIO_EMBEDDING_DIM = 80  # 40 MFCCs: mean + std
 TAXON_GROUP_FIELD_WIDTH = 16  # bytes, fixed-width ascii field for the composite index
 
 # Selectivity below which the hybrid planner picks filter-first over
-# vector-first (ANN). 0.05 was measured on the previous (CIFAR-10 +
-# synthetic metadata) dataset as lying between the selectivities where
-# filter-first and vector-first respectively won; see DECISIONS.md
+# vector-first (ANN). Measured in results/workload5_hybrid.csv (seven
+# taxon_group selectivities per scale): at 10k and 25k images filter-first
+# wins through Mollusca (~4.9%) and vector-first wins from Insecta
+# (~14.4-15.0%), so the crossover is bracketed in (0.0486, 0.1444] at both.
+# 0.08 is the geometric midpoint of that shared bracket, rounded -- a point
+# inside the bracket, not a measured crossover. At 5k the bracket sits
+# higher, (0.1476, 0.3112], and does not overlap; see DECISIONS.md
 # ("Filter-first vs. vector-first hybrid execution").
-# TODO: re-derive this threshold from the iNaturalist taxon_group
-# benchmark (workload 5) once it has been run on the new dataset.
-HYBRID_SELECTIVITY_THRESHOLD = 0.05
+HYBRID_SELECTIVITY_THRESHOLD = 0.08

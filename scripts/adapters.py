@@ -2,7 +2,7 @@
 Xeno-canto recordings into this project's catalog metadata. Kept separate
 from the downloader so it can be unit-tested without the network.
 
-Only real source metadata is used; nothing here is fabricated. Free-text
+Only real source metadata is used; nothing is invented. Free-text
 fields (descriptions, remarks, place names) are deliberately dropped so
 every metadata JSON stays small and bounded (see MAX_METADATA_BYTES).
 """

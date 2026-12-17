@@ -54,10 +54,10 @@ def test_taxon_group_timestamp_index_range_query(tmp_path):
         ))
     cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/aves.jpg", 10, _vec(), {"taxon_group": "Aves"}, timestamp=250)
 
-    all_insecta = taxon_index.rids_for_taxon_group("Insecta")
+    all_insecta = taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Insecta")
     assert len(all_insecta) == 4
 
-    windowed = taxon_index.rids_for_taxon_group("Insecta", ts_low=150, ts_high=350)
+    windowed = taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Insecta", ts_low=150, ts_high=350)
     windowed_oids = {cat.heap.get(rid) for rid in windowed}
     assert len(windowed) == 2  # ts=200, ts=300
 
@@ -65,9 +65,9 @@ def test_taxon_group_timestamp_index_range_query(tmp_path):
 def test_taxon_group_timestamp_index_updates_on_delete(tmp_path):
     cat, _, taxon_index = _make_catalog_with_indexes(tmp_path)
     oid = cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/a.png", 10, _vec(), {"taxon_group": "Insecta"}, timestamp=100)
-    assert len(taxon_index.rids_for_taxon_group("Insecta")) == 1
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Insecta")) == 1
     cat.delete(oid)
-    assert len(taxon_index.rids_for_taxon_group("Insecta")) == 0
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Insecta")) == 0
 
 
 def test_vector_slot_liveness_tracking(tmp_path):
@@ -87,9 +87,9 @@ def test_taxon_group_index_orders_pre_1970_timestamps(tmp_path):
     one_day = 86_400
     for ts in (-365 * one_day * 12, -one_day, 0, one_day, 1_700_000_000):  # 1958 .. 2023
         cat.ingest_precomputed(MEDIA_TYPE_IMAGE, f"image/{ts}.jpg", 10, _vec(), {"taxon_group": "Aves"}, timestamp=ts)
-    assert len(taxon_index.rids_for_taxon_group("Aves", ts_high=-1)) == 2
-    assert len(taxon_index.rids_for_taxon_group("Aves", ts_low=0)) == 3
-    assert len(taxon_index.rids_for_taxon_group("Aves", ts_low=-one_day, ts_high=one_day)) == 3
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Aves", ts_high=-1)) == 2
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Aves", ts_low=0)) == 3
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Aves", ts_low=-one_day, ts_high=one_day)) == 3
 
 
 def test_every_iconic_taxon_fits_the_key_width():
@@ -101,3 +101,18 @@ def test_every_iconic_taxon_fits_the_key_width():
     for g in groups:
         assert g.isascii() and len(g) <= TAXON_GROUP_FIELD_WIDTH, g
         assert encode_taxon_group(g).rstrip(b"\x00").decode("ascii") == g  # no truncation
+
+
+def test_media_type_prefix_separates_image_and_audio_ranges(tmp_path):
+    from mmdb.config import MEDIA_TYPE_AUDIO
+
+    cat, _, taxon_index = _make_catalog_with_indexes(tmp_path)
+    for ts in (100, 200, 300):
+        cat.ingest_precomputed(MEDIA_TYPE_IMAGE, f"image/{ts}.jpg", 10, _vec(), {"taxon_group": "Aves"}, timestamp=ts)
+    audio_vec = np.zeros(80, dtype=np.float32)
+    audio_vec[0] = 1.0
+    for ts in range(100, 110):
+        cat.ingest_precomputed(MEDIA_TYPE_AUDIO, f"audio/{ts}.mp3", 10, audio_vec, {"taxon_group": "Aves"}, timestamp=ts)
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_IMAGE, "Aves")) == 3
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_AUDIO, "Aves")) == 10
+    assert len(taxon_index.rids_for_taxon_group(MEDIA_TYPE_AUDIO, "Aves", ts_low=105)) == 5
