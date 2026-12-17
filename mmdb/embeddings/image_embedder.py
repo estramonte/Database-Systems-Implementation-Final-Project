@@ -28,3 +28,14 @@ class ImageEmbedder(Embedder):
         image = Image.open(path).convert("RGB")
         vec = model.encode(image, convert_to_numpy=True, show_progress_bar=False)
         return l2_normalize(np.asarray(vec, dtype=np.float32))
+
+    def embed_many(self, paths: list[str], batch_size: int = 32) -> np.ndarray:
+        """Batched form of embed() for bulk ingestion: one (len(paths),
+        dim) float32 matrix, each row L2-normalized like embed()'s output."""
+        model = self._load()
+        images = []
+        for p in paths:
+            with Image.open(p) as im:
+                images.append(im.convert("RGB"))
+        vecs = model.encode(images, batch_size=batch_size, convert_to_numpy=True, show_progress_bar=False)
+        return np.stack([l2_normalize(np.asarray(v, dtype=np.float32)) for v in vecs])

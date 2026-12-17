@@ -15,7 +15,7 @@ def _make_engine(tmp_path) -> Engine:
         vec = rng.normal(size=IMAGE_EMBEDDING_DIM).astype(np.float32)
         vec /= np.linalg.norm(vec)
         engine.catalog.ingest_precomputed(
-            MEDIA_TYPE_IMAGE, f"image/{i}.png", 100, vec, {"camera": "drone", "tag": "cat"}, timestamp=1000 + i,
+            MEDIA_TYPE_IMAGE, f"image/{i}.png", 100, vec, {"taxon_group": "Insecta", "species": "Monarch"}, timestamp=1000 + i,
         )
     engine.build_ann_indexes()
     return engine
@@ -35,14 +35,14 @@ def _run(engine, commands: str) -> str:
 
 def test_get_and_find_through_repl(tmp_path):
     engine = _make_engine(tmp_path)
-    output = _run(engine, "GET 0\nFIND IMAGE WHERE camera = 'drone' LIMIT 5\n")
+    output = _run(engine, "GET 0\nFIND IMAGE WHERE taxon_group = 'Insecta' LIMIT 5\n")
     assert "plan: index" in output
     assert "#0" in output
 
 
 def test_explain_does_not_execute(tmp_path):
     engine = _make_engine(tmp_path)
-    output = _run(engine, "EXPLAIN FIND IMAGE WHERE camera = 'drone' LIMIT 5\n")
+    output = _run(engine, "EXPLAIN FIND IMAGE WHERE taxon_group = 'Insecta' LIMIT 5\n")
     assert "plan: index" in output
     assert "candidates examined" not in output  # EXPLAIN prints only the plan
 

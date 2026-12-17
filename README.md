@@ -163,3 +163,15 @@ exact and ANN vector search correctness/recall; every query-language
 parser case; and, for every physical plan (scan, index, exact, ANN,
 filter-first, vector-first), an end-to-end check against a brute-force
 reference.
+
+## Sample query file credits
+
+`query.jpg` and `sample.wav` are held-out objects (never ingested) from the
+real dataset. Every ingested object's credit is in `data/ATTRIBUTION.csv`,
+written by `scripts/download_data.py`.
+
+- `query.jpg`: Opaleye, photo by anaiso, iNaturalist observation 3418650
+  (https://www.inaturalist.org/observations/3418650), licensed CC BY-NC (license code `cc-by-nc`).
+- `sample.wav`: Red Phalarope call, recorded by Andy Birch, xeno-canto XC778489
+  (https://xeno-canto.org/778489), licensed CC BY-NC-SA 4.0
+  (https://creativecommons.org/licenses/by-nc-sa/4.0/). Re-encoded as 16-bit PCM WAV.

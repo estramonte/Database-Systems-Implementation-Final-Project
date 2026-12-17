@@ -145,7 +145,7 @@ def test_catalog_record_round_trip():
         size=12345,
         timestamp=1750000000,
         vector_slot=42,
-        metadata={"camera": "drone", "tag": "airplane", "width": 32, "height": 32},
+        metadata={"taxon_group": "Aves", "species": "Rock Pigeon", "lat": 33.57072, "lng": -117.59559, "width": 240, "height": 180},
     )
     raw = rec.serialize()
     back = CatalogRecord.deserialize(raw)
@@ -200,30 +200,30 @@ def test_catalog_ingest_precomputed_and_get(tmp_path):
     cat = _make_catalog(tmp_path)
     vec = np.ones(512, dtype=np.float32) / np.sqrt(512)
     oid = cat.ingest_precomputed(
-        MEDIA_TYPE_IMAGE, "image/a.png", 100, vec, {"camera": "drone", "tag": "cat"}, timestamp=1000,
+        MEDIA_TYPE_IMAGE, "image/a.png", 100, vec, {"taxon_group": "Insecta", "species": "Monarch"}, timestamp=1000,
     )
     result = cat.get(oid)
     assert result["physical_location"] == "image/a.png"
-    assert result["camera"] == "drone"
+    assert result["taxon_group"] == "Insecta"
     assert result["media_type"] == "image"
-    assert cat.value_counts["camera"]["drone"] == 1
+    assert cat.value_counts["taxon_group"]["Insecta"] == 1
 
 
 def test_catalog_delete_marks_tombstone_and_updates_counts(tmp_path):
     cat = _make_catalog(tmp_path)
     vec = np.ones(512, dtype=np.float32) / np.sqrt(512)
-    oid = cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/a.png", 100, vec, {"camera": "drone"}, timestamp=1000)
+    oid = cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/a.png", 100, vec, {"taxon_group": "Insecta"}, timestamp=1000)
     assert cat.delete(oid) is True
     assert cat.get(oid) is None
-    assert cat.value_counts["camera"]["drone"] == 0
+    assert cat.value_counts["taxon_group"]["Insecta"] == 0
     assert cat.delete(oid) is False  # already deleted
 
 
 def test_catalog_reopen_rebuilds_next_object_id_and_counts(tmp_path):
     cat = _make_catalog(tmp_path)
     vec = np.ones(512, dtype=np.float32) / np.sqrt(512)
-    oid0 = cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/a.png", 100, vec, {"camera": "drone"}, timestamp=1000)
-    oid1 = cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/b.png", 100, vec, {"camera": "phone"}, timestamp=1001)
+    oid0 = cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/a.png", 100, vec, {"taxon_group": "Insecta"}, timestamp=1000)
+    oid1 = cat.ingest_precomputed(MEDIA_TYPE_IMAGE, "image/b.png", 100, vec, {"taxon_group": "Aves"}, timestamp=1001)
     cat.delete(oid0)
     cat.close()
 
@@ -235,10 +235,10 @@ def test_catalog_reopen_rebuilds_next_object_id_and_counts(tmp_path):
         audio_vec_path=str(tmp_path / "audio.vec"),
     )
     assert cat2.get(oid0) is None
-    assert cat2.get(oid1)["camera"] == "phone"
+    assert cat2.get(oid1)["taxon_group"] == "Aves"
     assert cat2._next_object_id == oid1 + 1
-    assert cat2.value_counts["camera"]["drone"] == 0
-    assert cat2.value_counts["camera"]["phone"] == 1
+    assert cat2.value_counts["taxon_group"]["Insecta"] == 0
+    assert cat2.value_counts["taxon_group"]["Aves"] == 1
 
 
 def test_catalog_scan_live_excludes_deleted(tmp_path):

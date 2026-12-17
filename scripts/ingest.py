@@ -1,221 +1,208 @@
 #!/usr/bin/env python3
-"""Ingest the real media (images + audio), then grow the catalog with
-synthetic image records up to a target total object count.
+"""Build a catalog from the real fetched data (scripts/download_data.py).
+Every object is real; there is no synthetic scaling.
 
-Camera values are assigned from a fixed, controlled distribution (per
-PROMPT.md: drone=10%, plus ~0.1%/1%/39%/50% for the others) so that
-hybrid-query selectivity stays meaningful at every scale checkpoint. All
-of camera, speaker, and timestamp are fabricated (no such ground truth
-exists in CIFAR-10 or ESC-50); tag, width/height, duration, and
-sample_rate are real, derived from the dataset / media file.
+    python scripts/ingest.py --scale 5k        # also: 10k, 25k, all
 
-Safe to re-run: ingesting real media skips files already in the catalog;
-growing synthetic data only adds the difference up to --target.
+Each scale is built into data/scales/<scale>/{catalog,indexes}. The image
+set for a scale is a prefix of one fixed-seed ordering of the fetched pool,
+so 5k is a subset of 10k is a subset of 25k. Every scale gets the same
+audio: all downloaded Xeno-canto clips <= 60 s, minus the held-out ones.
+
+Resumable: embeddings (the slow part, CLIP on CPU) are cached in
+data/embeddings/ in chunks and shared across scales, so 25k reuses 10k's
+vectors. A scale directory is marked COMPLETE only at the very end; an
+interrupted build is wiped and redone from the cache on the next run.
 """
 
 import argparse
-import csv
 import json
 import os
+import shutil
 import sys
 import time
+from collections import Counter, defaultdict
 
 import numpy as np
-import soundfile as sf
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-from mmdb.config import CATALOG_DIR, DATA_DIR, MEDIA_TYPE_AUDIO, MEDIA_TYPE_IMAGE, PROJECT_ROOT
+from mmdb.config import DATA_DIR, MEDIA_TYPE_AUDIO, MEDIA_TYPE_IMAGE, PROJECT_ROOT, SCALES, SCALES_DIR
 from mmdb.engine import Engine
-from scripts.download_data import AUDIO_DIR, IMAGE_DIR, main as download_main
+from scripts import adapters as ad
+from scripts.download_data import INAT_DOWNLOADS, INAT_SELECTION, XC_DOWNLOADS, XC_SELECTION, read_json
 
-SEED = 513
-
-CAMERAS = ["spycam", "dashcam", "drone", "tablet", "phone"]
-CAMERA_WEIGHTS = np.array([0.001, 0.01, 0.10, 0.39, 0.499])
-CAMERA_WEIGHTS = CAMERA_WEIGHTS / CAMERA_WEIGHTS.sum()
-
-N_SPEAKERS = 30
-SPEAKER_UNKNOWN_PROB = 0.10
-
-TIMESTAMP_START = 1_700_000_000   # 2023-11-14
-TIMESTAMP_END = 1_798_761_600     # 2026-12-31
+EMBED_DIR = os.path.join(DATA_DIR, "embeddings")
+IMAGE_BATCH = 64
+CHUNK = 512
 
 
-def _rng_for(seed_offset: int) -> np.random.Generator:
-    return np.random.default_rng(SEED + seed_offset)
+def log(msg: str) -> None:
+    print(time.strftime("%H:%M:%S"), msg, flush=True)
 
 
-def _already_ingested_locations(engine: Engine) -> set[str]:
-    return {rec.physical_location for rec in engine.catalog.scan_live() if not rec.is_synthetic}
+class EmbeddingCache:
+    """source id -> vector, persisted as append-only .npz chunks."""
+
+    def __init__(self, kind: str):
+        self.dir = os.path.join(EMBED_DIR, kind)
+        os.makedirs(self.dir, exist_ok=True)
+        self.vectors: dict[str, np.ndarray] = {}
+        for name in sorted(os.listdir(self.dir)):
+            if name.endswith(".npz"):
+                with np.load(os.path.join(self.dir, name)) as z:
+                    for i, v in zip(z["ids"], z["vecs"]):
+                        self.vectors[str(i)] = v
+
+    def add(self, ids: list[str], vecs: np.ndarray) -> None:
+        n = len([f for f in os.listdir(self.dir) if f.endswith(".npz")])
+        path = os.path.join(self.dir, f"chunk_{n:05d}.npz")
+        tmp = path + ".tmp.npz"
+        np.savez(tmp, ids=np.array(ids), vecs=vecs.astype(np.float32))
+        os.replace(tmp, path)
+        for i, v in zip(ids, vecs):
+            self.vectors[i] = v
 
 
-def ingest_real_images(engine: Engine) -> int:
-    rng = _rng_for(1)
-    done = _already_ingested_locations(engine)
-    count = 0
-    for fname in sorted(os.listdir(IMAGE_DIR)):
-        rel = os.path.join("image", fname)
-        if rel in done:
-            continue
-        abs_path = os.path.join(IMAGE_DIR, fname)
-        tag = fname.rsplit(".", 1)[0].split("_", 1)[1]
-        camera = str(rng.choice(CAMERAS, p=CAMERA_WEIGHTS))
-        timestamp = int(rng.integers(TIMESTAMP_START, TIMESTAMP_END))
-        engine.catalog.ingest_image(
-            abs_path, rel, {"camera": camera, "tag": tag, "width": 32, "height": 32}, timestamp,
-        )
-        count += 1
-        if count % 500 == 0:
-            print(f"  ingested {count} real images...")
-    return count
+def _progress(done: int, total: int, t0: float, what: str) -> None:
+    rate = done / max(time.time() - t0, 1e-6)
+    log(f"  embedded {done}/{total} {what} ({rate:.1f}/s, ETA {(total - done) / rate / 60:.1f} min)")
 
 
-def _esc50_categories() -> dict[str, str]:
-    meta_path = os.path.join(DATA_DIR, "raw", "ESC-50-master", "meta", "esc50.csv")
-    return {row["filename"]: row["category"] for row in csv.DictReader(open(meta_path))}
+def embed_images(cache: EmbeddingCache, items: list[tuple[str, str]]) -> None:
+    todo = [(i, p) for i, p in items if i not in cache.vectors]
+    if not todo:
+        return
+    from mmdb.embeddings.image_embedder import ImageEmbedder
+    emb = ImageEmbedder()
+    log(f"embedding {len(todo)} images with CLIP on CPU ({len(items) - len(todo)} cached)...")
+    t0, pend_ids, pend_vecs = time.time(), [], []
+    for start in range(0, len(todo), IMAGE_BATCH):
+        batch = todo[start:start + IMAGE_BATCH]
+        pend_vecs.append(emb.embed_many([p for _, p in batch], batch_size=IMAGE_BATCH))
+        pend_ids += [i for i, _ in batch]
+        if len(pend_ids) >= CHUNK or start + IMAGE_BATCH >= len(todo):
+            cache.add(pend_ids, np.concatenate(pend_vecs))
+            pend_ids, pend_vecs = [], []
+            _progress(min(start + IMAGE_BATCH, len(todo)), len(todo), t0, "images")
 
 
-def ingest_real_audio(engine: Engine) -> int:
-    rng = _rng_for(2)
-    done = _already_ingested_locations(engine)
-    categories = _esc50_categories()
-    speaker_pool = [f"speaker_{i:03d}" for i in range(N_SPEAKERS)]
-    count = 0
-    for fname in sorted(os.listdir(AUDIO_DIR)):
-        rel = os.path.join("audio", fname)
-        if rel in done:
-            continue
-        abs_path = os.path.join(AUDIO_DIR, fname)
-        tag = categories.get(fname, "unknown")
-        is_unknown_speaker = rng.random() < SPEAKER_UNKNOWN_PROB
-        speaker = "unknown" if is_unknown_speaker else str(rng.choice(speaker_pool))
-        info = sf.info(abs_path)
-        timestamp = int(rng.integers(TIMESTAMP_START, TIMESTAMP_END))
-        engine.catalog.ingest_audio(
-            abs_path, rel,
-            {"speaker": speaker, "tag": tag, "duration": round(info.frames / info.samplerate, 2),
-             "sample_rate": info.samplerate},
-            timestamp,
-        )
-        count += 1
-        if count % 500 == 0:
-            print(f"  ingested {count} real audio clips...")
-    return count
+def embed_audio(cache: EmbeddingCache, items: list[tuple[str, str]]) -> None:
+    todo = [(i, p) for i, p in items if i not in cache.vectors]
+    if not todo:
+        return
+    from mmdb.embeddings.audio_embedder import AudioEmbedder
+    emb = AudioEmbedder()
+    log(f"embedding {len(todo)} audio clips (MFCC) ({len(items) - len(todo)} cached)...")
+    t0, pend_ids, pend_vecs = time.time(), [], []
+    for n, (i, p) in enumerate(todo, 1):
+        pend_ids.append(i)
+        pend_vecs.append(emb.embed(p))
+        if len(pend_ids) >= 200 or n == len(todo):
+            cache.add(pend_ids, np.stack(pend_vecs))
+            pend_ids, pend_vecs = [], []
+            _progress(n, len(todo), t0, "clips")
 
 
-def calibrate_noise_sigma(parent_vectors: np.ndarray, target: float = 0.85, tol: float = 0.005,
-                           trials: int = 200, seed: int = SEED) -> tuple[float, float]:
-    """Binary search for the Gaussian noise std that makes a noised,
-    renormalized copy have ~`target` cosine similarity to its parent, on
-    average over `trials` samples. Returns (sigma, measured_mean_cosine)."""
-    rng = np.random.default_rng(seed + 99)
-    dim = parent_vectors.shape[1]
-
-    def mean_cosine(sigma: float) -> float:
-        idx = rng.integers(0, len(parent_vectors), size=trials)
-        parents = parent_vectors[idx]
-        noise = rng.normal(scale=sigma, size=(trials, dim)).astype(np.float32)
-        noised = parents + noise
-        noised /= np.linalg.norm(noised, axis=1, keepdims=True)
-        return float(np.mean(np.sum(parents * noised, axis=1)))
-
-    lo, hi = 1e-4, 2.0
-    for _ in range(40):
-        mid = (lo + hi) / 2
-        c = mean_cosine(mid)
-        if abs(c - target) <= tol:
-            return mid, c
-        if c > target:  # too similar -> need more noise
-            lo = mid
-        else:
-            hi = mid
-    return mid, c
+def load_sources():
+    isel, iman = read_json(INAT_SELECTION), read_json(INAT_DOWNLOADS)
+    xsel, xman = read_json(XC_SELECTION), read_json(XC_DOWNLOADS)
+    if not (isel and iman and xsel and xman):
+        sys.exit("fetched data not found; run: python scripts/download_data.py")
+    return isel, iman, xsel, xman
 
 
-def ingest_synthetic_images(engine: Engine, target_total: int) -> int:
-    current_total = engine.catalog.count()
-    needed = target_total - current_total
-    if needed <= 0:
-        print(f"already at {current_total} >= target {target_total}, nothing to add")
-        return 0
+def build_scale(label: str, rebuild: bool, skip_ann: bool) -> None:
+    n_images = SCALES[label]
+    scale_dir = os.path.join(SCALES_DIR, label)
+    marker = os.path.join(scale_dir, "COMPLETE")
+    if os.path.exists(marker) and not rebuild:
+        log(f"scale {label} already built at {scale_dir} (use --rebuild to redo)")
+        return
+    isel, iman, xsel, xman = load_sources()
 
-    real_image_records = [
-        rec for rec in engine.catalog.scan_live()
-        if rec.media_type == MEDIA_TYPE_IMAGE and not rec.is_synthetic
-    ]
-    if not real_image_records:
-        raise RuntimeError("no real images ingested yet; run real ingestion first")
+    image_ids = [str(o) for o in isel["order"][:n_images]]
+    missing = [o for o in image_ids if o not in iman["ok"]]
+    if len(image_ids) < n_images or missing:
+        sys.exit(f"scale {label} needs {n_images} downloaded photos; {len(missing)} of the first "
+                 f"{len(image_ids)} are missing -- finish scripts/download_data.py first")
+    audio_ids = [x for x in xsel["ingest"] if x in xman["ok"]]
 
-    matrix = engine.catalog.vector_matrix(MEDIA_TYPE_IMAGE)
-    parent_vectors = matrix[[r.vector_slot for r in real_image_records]]
-    sigma, measured_cosine = calibrate_noise_sigma(parent_vectors)
-    print(f"  calibrated synthetic noise sigma={sigma:.4f} (measured mean cosine={measured_cosine:.4f})")
-    os.makedirs(CATALOG_DIR, exist_ok=True)
-    with open(os.path.join(CATALOG_DIR, "synthetic_calibration.json"), "w") as f:
-        json.dump({"sigma": sigma, "measured_mean_cosine": measured_cosine, "target": 0.85}, f, indent=2)
+    image_cache, audio_cache = EmbeddingCache("image"), EmbeddingCache("audio")
+    embed_images(image_cache, [(o, os.path.join(PROJECT_ROOT, iman["ok"][o]["path"])) for o in image_ids])
+    embed_audio(audio_cache, [(x, os.path.join(PROJECT_ROOT, xman["ok"][x]["path"])) for x in audio_ids])
 
-    rng = _rng_for(3)
-    dim = parent_vectors.shape[1]
-    n_parents = len(real_image_records)
-    added = 0
-    t0 = time.perf_counter()
-    while added < needed:
-        parent = real_image_records[int(rng.integers(0, n_parents))]
-        parent_vec = matrix[parent.vector_slot]
-        noise = rng.normal(scale=sigma, size=dim).astype(np.float32)
-        synthetic_vec = parent_vec + noise
-        synthetic_vec = synthetic_vec / np.linalg.norm(synthetic_vec)
+    if os.path.isdir(scale_dir):
+        log(f"removing incomplete/old build at {scale_dir}")
+        shutil.rmtree(scale_dir)
+    engine = Engine(catalog_dir=os.path.join(scale_dir, "catalog"), index_dir=os.path.join(scale_dir, "indexes"))
+    t0 = time.time()
+    meta_sizes = []
+    taxon_counts = {"image": Counter(), "audio": Counter()}
+    try:
+        log(f"ingesting {len(image_ids)} images into {scale_dir}...")
+        for n, o in enumerate(image_ids, 1):
+            rec, d = isel["records"][o], iman["ok"][o]
+            meta = ad.inat_metadata(rec, d["width"], d["height"])
+            meta_sizes.append(len(json.dumps(meta, separators=(",", ":"))))
+            taxon_counts["image"][meta["taxon_group"]] += 1
+            engine.catalog.ingest_precomputed(
+                MEDIA_TYPE_IMAGE, d["path"].replace("data/media/", "", 1), d["bytes"],
+                image_cache.vectors[o], meta, rec["timestamp"],
+            )
+            if n % 2500 == 0:
+                log(f"  {n}/{len(image_ids)} images ingested")
+        log(f"ingesting {len(audio_ids)} audio clips...")
+        for x in audio_ids:
+            rec, d = xsel["records"][x], xman["ok"][x]
+            meta = ad.xc_metadata(rec, d["duration"])
+            meta_sizes.append(len(json.dumps(meta, separators=(",", ":"))))
+            taxon_counts["audio"][meta["taxon_group"]] += 1
+            engine.catalog.ingest_precomputed(
+                MEDIA_TYPE_AUDIO, d["path"].replace("data/media/", "", 1), d["bytes"],
+                audio_cache.vectors[x], meta, rec["timestamp"],
+            )
+        ingest_s = time.time() - t0
+        ann_times = {}
+        if not skip_ann:
+            log("building ANN indexes...")
+            ann_times = engine.build_ann_indexes()
+        total = engine.catalog.count()
+    finally:
+        engine.close()
 
-        camera = str(rng.choice(CAMERAS, p=CAMERA_WEIGHTS))
-        timestamp = int(rng.integers(TIMESTAMP_START, TIMESTAMP_END))
-        metadata = dict(parent.metadata)
-        metadata["camera"] = camera
-        engine.catalog.ingest_precomputed(
-            MEDIA_TYPE_IMAGE, parent.physical_location, parent.size, synthetic_vec, metadata,
-            timestamp, is_synthetic=True,
-        )
-        added += 1
-        if added % 5000 == 0:
-            print(f"  added {added}/{needed} synthetic images...")
-    elapsed = time.perf_counter() - t0
-    print(f"  added {added} synthetic images in {elapsed:.1f}s")
-    return added
+    stats = {
+        "scale": label,
+        "total_objects": total,
+        "image_count": len(image_ids),
+        "audio_count": len(audio_ids),
+        "synthetic_count": 0,
+        "taxon_group_counts": {k: dict(v.most_common()) for k, v in taxon_counts.items()},
+        "audio_excluded_over_60s": xsel["excluded_over_60s"],
+        "audio_rejected_by_reason": xsel["rejected"],
+        "audio_download_failures": len(xman["failed"]),
+        "audio_reported_by_api": xsel["num_recordings_reported"],
+        "image_download_replacements": len(isel["replacements"]),
+        "held_out": {"image": len(isel["holdouts"]), "audio": len(xsel["holdouts"])},
+        "metadata_json_bytes": {"mean": round(float(np.mean(meta_sizes)), 1), "max": int(max(meta_sizes))},
+        "ingest_seconds": round(ingest_s, 1),
+        "ann_build_seconds": ann_times,
+    }
+    with open(os.path.join(scale_dir, "dataset_stats.json"), "w") as f:
+        json.dump(stats, f, indent=2)
+    with open(marker, "w") as f:
+        f.write(time.strftime("%Y-%m-%dT%H:%M:%S\n"))
+    log(f"scale {label} complete: {total} objects ({len(image_ids)} images, {len(audio_ids)} audio); "
+        f"stats in {scale_dir}/dataset_stats.json")
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--target", type=int, default=None,
-                         help="total object count to reach via synthetic images (default: real data only)")
-    parser.add_argument("--skip-ann-build", action="store_true")
-    args = parser.parse_args()
-
-    if not os.path.isdir(IMAGE_DIR) or not os.path.isdir(AUDIO_DIR):
-        print("raw data not found, downloading...")
-        download_main()
-
-    engine = Engine()
-    try:
-        print("ingesting real images...")
-        n_img = ingest_real_images(engine)
-        print(f"  {n_img} new real images ingested")
-        print("ingesting real audio...")
-        n_aud = ingest_real_audio(engine)
-        print(f"  {n_aud} new real audio clips ingested")
-        print(f"total objects after real ingestion: {engine.catalog.count()}")
-
-        if args.target is not None:
-            print(f"growing synthetic images to reach {args.target} total objects...")
-            ingest_synthetic_images(engine, args.target)
-
-        if not args.skip_ann_build:
-            print("building ANN indexes...")
-            timings = engine.build_ann_indexes()
-            for label, seconds in timings.items():
-                print(f"  {label}: {seconds:.2f}s")
-
-        print(f"final total objects: {engine.catalog.count()}")
-    finally:
-        engine.close()
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--scale", required=True, choices=list(SCALES) + ["all"])
+    p.add_argument("--rebuild", action="store_true", help="rebuild even if the scale is already complete")
+    p.add_argument("--skip-ann-build", action="store_true")
+    args = p.parse_args()
+    for label in (SCALES if args.scale == "all" else [args.scale]):
+        build_scale(label, args.rebuild, args.skip_ann_build)
 
 
 if __name__ == "__main__":

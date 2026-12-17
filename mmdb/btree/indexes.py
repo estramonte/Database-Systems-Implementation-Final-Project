@@ -5,7 +5,7 @@ executor uses.
 """
 
 from mmdb.btree.btree import BPlusTree
-from mmdb.btree.keys import camera_prefix_range, encode_camera_timestamp, encode_object_id
+from mmdb.btree.keys import encode_object_id, encode_taxon_group_timestamp, taxon_group_prefix_range
 from mmdb.storage.catalog_record import CatalogRecord
 from mmdb.storage.rid import RID
 
@@ -27,28 +27,30 @@ class ObjectIdIndex:
         return RID.decode(values[0]) if values else None
 
 
-class CameraTimestampIndex:
-    """Composite index: (camera, timestamp) -> RID. Only records that have
-    a `camera` metadata field are indexed (audio records don't)."""
+class TaxonGroupTimestampIndex:
+    """Composite index: (taxon_group, timestamp) -> RID. Every record with
+    a `taxon_group` metadata field is indexed -- images and audio alike, so
+    the index answers FIND IMAGE and FIND AUDIO; the executor drops entries
+    of the other media type after the fetch."""
 
     def __init__(self, tree: BPlusTree):
         self.tree = tree
 
     def on_insert(self, rec: CatalogRecord, rid: RID) -> None:
-        camera = rec.metadata.get("camera")
-        if camera is not None:
-            self.tree.insert(encode_camera_timestamp(camera, rec.timestamp), rid.encode())
+        taxon_group = rec.metadata.get("taxon_group")
+        if taxon_group is not None:
+            self.tree.insert(encode_taxon_group_timestamp(taxon_group, rec.timestamp), rid.encode())
 
     def on_delete(self, rec: CatalogRecord, rid: RID) -> None:
-        camera = rec.metadata.get("camera")
-        if camera is not None:
-            self.tree.delete(encode_camera_timestamp(camera, rec.timestamp), rid.encode())
+        taxon_group = rec.metadata.get("taxon_group")
+        if taxon_group is not None:
+            self.tree.delete(encode_taxon_group_timestamp(taxon_group, rec.timestamp), rid.encode())
 
-    def rids_for_camera(self, camera: str, ts_low: int | None = None, ts_high: int | None = None,
+    def rids_for_taxon_group(self, taxon_group: str, ts_low: int | None = None, ts_high: int | None = None,
                          low_inclusive: bool = True, high_inclusive: bool = True) -> list[RID]:
-        """All RIDs for one camera, optionally restricted to a timestamp
+        """All RIDs for one taxon_group, optionally restricted to a timestamp
         range. This is the composite index's "indexed lookup" plan."""
-        prefix_low, prefix_high = camera_prefix_range(camera)
-        low = encode_camera_timestamp(camera, ts_low) if ts_low is not None else prefix_low
-        high = encode_camera_timestamp(camera, ts_high) if ts_high is not None else prefix_high
+        prefix_low, prefix_high = taxon_group_prefix_range(taxon_group)
+        low = encode_taxon_group_timestamp(taxon_group, ts_low) if ts_low is not None else prefix_low
+        high = encode_taxon_group_timestamp(taxon_group, ts_high) if ts_high is not None else prefix_high
         return [RID.decode(v) for _, v in self.tree.range_scan(low, high, low_inclusive, high_inclusive)]

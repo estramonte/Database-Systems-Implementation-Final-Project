@@ -94,3 +94,19 @@ def test_case_insensitive_keywords():
     q = parse_query("find image where camera = 'drone' limit 5")
     assert q.media_type == "image"
     assert q.limit == 5
+
+
+def test_negative_number_literals_for_lat_lng_ranges():
+    q = parse_query("FIND IMAGE WHERE lat >= 33.5 AND lng < -117.75 AND lng>-118.1 LIMIT 5")
+    assert q.predicates == [
+        Predicate(field="lat", op=">=", value=33.5),
+        Predicate(field="lng", op="<", value=-117.75),
+        Predicate(field="lng", op=">", value=-118.1),
+    ]
+
+
+def test_taxon_group_hybrid_query_parses():
+    q = parse_query("FIND AUDIO WHERE taxon_group = 'Amphibia' AND duration <= 30 SIMILAR TO 'sample.wav' LIMIT 5")
+    assert q.media_type == "audio"
+    assert q.predicates[0] == Predicate(field="taxon_group", op="=", value="Amphibia")
+    assert q.similar_to == SimilarToFile(path="sample.wav")

@@ -62,6 +62,11 @@ class Catalog:
 
         self._object_locations: dict[int, RID] = {}
         self.value_counts: dict[str, Counter] = defaultdict(Counter)
+        # Same counts, split by media type ("image"/"audio" -> field -> value
+        # -> count), for the planner's per-media-type selectivity estimate.
+        self.value_counts_by_media: dict[str, dict[str, Counter]] = {
+            "image": defaultdict(Counter), "audio": defaultdict(Counter),
+        }
         self._next_object_id = 0
         # vector_slot -> object_id / is-live, per media type; lets a vector
         # search result (a row index) be translated back into an object and
@@ -106,9 +111,11 @@ class Catalog:
     def _count_record(self, rec: CatalogRecord, delta: int) -> None:
         media_type_name = "image" if rec.media_type == MEDIA_TYPE_IMAGE else "audio"
         self.value_counts["media_type"][media_type_name] += delta
+        by_media = self.value_counts_by_media[media_type_name]
         for key, value in rec.metadata.items():
             if isinstance(value, (str, int, float, bool)):
                 self.value_counts[key][value] += delta
+                by_media[key][value] += delta
 
     # -- ingestion --------------------------------------------------------
     def ingest_precomputed(
