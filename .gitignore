@@ -27,3 +27,8 @@ report/*.out
 # Fetched/derived data, held-out query media, and long-job logs
 logs/
 queries/
+
+# Private: technical report and UI design references (kept locally, not submitted)
+report/
+ui/inspiration/
+ui/DESIGN.md
