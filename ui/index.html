@@ -1,0 +1,748 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>mmdb · field index</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+/* Palette and type */
+:root {
+  --bg: #faf9ef; --panel: #e1e3d8; --ink: #1f2a12; --green: #56682c; --lime: #d8ec8c;
+  --hair: #a8b08a; --band: #2f3b18; --muted: #4d5640; --err: #8a1f11; --err-bg: #f6e6dc;
+  --display: "Avenir Next Condensed", "Helvetica Neue", "Arial Narrow", sans-serif;
+  --serif: "Iowan Old Style", "Palatino", Georgia, serif;
+  --sans: "Avenir Next", "Helvetica Neue", Arial, sans-serif;
+  --mono: "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --script: "Snell Roundhand", "Apple Chancery", cursive;
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); font: 18px/1.5 var(--serif); }
+a { color: var(--green); text-decoration-thickness: 1px; text-underline-offset: 3px; }
+:focus-visible { outline: 3px solid var(--green); outline-offset: 2px; }
+.band :focus-visible { outline-color: var(--lime); }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.label { font: 600 14px/1.3 var(--sans); text-transform: uppercase; letter-spacing: .12em; color: var(--muted); }
+.mono { font-family: var(--mono); }
+.num { font: 600 26px/1.1 var(--mono); }
+.wrap { max-width: 1800px; margin: 0 auto; padding: 0 40px; }
+
+/* ---- header band: dark forest, hairline grid, SVG grain ---- */
+.band { background-color: var(--band); color: var(--bg); position: relative; border-bottom: 1px solid var(--ink);
+  background-image:
+    url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='240' height='240'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='.85' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 1  0 0 0 0 1  0 0 0 0 .9  0 0 0 .11 0'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>"),
+    linear-gradient(to right, rgba(216,236,140,.16) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(216,236,140,.16) 1px, transparent 1px);
+  background-size: 240px 240px, 120px 100%, 100% 60px; }
+.band .top { display: flex; justify-content: space-between; align-items: center; padding: 14px 0; border-bottom: 1px solid rgba(216,236,140,.35); }
+.band .label { color: #d9dccb; }
+.band h1 { font: 700 clamp(56px, 7vw, 112px)/.9 var(--display); font-stretch: condensed; text-transform: uppercase;
+  letter-spacing: -.01em; margin: 28px 0 8px; }
+.band h1 .paren { font-family: var(--serif); font-weight: 400; color: var(--lime); }
+.band .script { text-transform: none; letter-spacing: 0; font: 40px/1 var(--script); color: var(--lime); margin-left: 12px; }
+.band .lede { max-width: 60ch; color: #e8ead9; margin: 0 0 22px; }
+.scale-tag { font: 600 15px/1 var(--mono); background: var(--lime); color: var(--ink); padding: 6px 10px; }
+nav.tabs { display: flex; gap: 0; border-top: 1px solid rgba(216,236,140,.35); }
+nav.tabs button { font: 600 16px/1 var(--sans); text-transform: uppercase; letter-spacing: .14em; background: none; color: #e8ead9;
+  border: 0; border-right: 1px solid rgba(216,236,140,.35); padding: 16px 28px; cursor: pointer; }
+nav.tabs button:first-child { border-left: 1px solid rgba(216,236,140,.35); }
+nav.tabs button[aria-selected="true"] { background: var(--lime); color: var(--ink); }
+nav.tabs button:hover:not([aria-selected="true"]) { color: var(--lime); }
+
+/* ---- sections ---- */
+section.tab { padding: 36px 0 24px; }
+.sec-head { display: flex; align-items: baseline; gap: 18px; border-bottom: 1px solid var(--hair); padding-bottom: 8px; margin: 32px 0 18px; }
+.tab > .sec-head:first-child, .tab > div > .sec-head:first-child { margin-top: 0; }
+.sec-head .no { font: 400 22px/1 var(--serif); color: var(--green); }
+.sec-head h2 { font: 700 44px/1 var(--display); font-stretch: condensed; text-transform: uppercase; margin: 0; letter-spacing: .005em; }
+.sec-head .label { margin-left: auto; }
+.note { color: var(--muted); font-size: 17px; }
+
+/* ---- controls ---- */
+button, select, input, textarea { font: inherit; color: var(--ink); }
+.btn { font: 600 16px/1 var(--sans); letter-spacing: .08em; text-transform: uppercase; padding: 14px 20px; cursor: pointer;
+  border: 1px solid var(--ink); background: var(--bg); border-radius: 0; }
+.btn:hover { background: var(--panel); }
+.btn.primary { background: var(--green); border-color: var(--green); color: var(--bg); }
+.btn.primary:hover { background: var(--ink); border-color: var(--ink); }
+.btn.small { padding: 8px 12px; font-size: 14px; }
+.btn:disabled { opacity: .55; cursor: progress; }
+select, input[type=text], input[type=number], input[type=date] { border: 1px solid var(--hair); background: var(--bg); padding: 9px 10px; border-radius: 2px; font-size: 17px; }
+select:focus, input:focus, textarea:focus { border-color: var(--green); }
+
+.workspace { display: grid; grid-template-columns: minmax(0, 1fr) 360px; gap: 28px; }
+textarea#q { width: 100%; min-height: 96px; resize: vertical; padding: 14px 16px; font: 19px/1.45 var(--mono);
+  background: #fffef6; border: 1px solid var(--ink); border-radius: 2px; }
+.bar { display: flex; flex-wrap: wrap; gap: 12px 18px; align-items: center; margin-top: 14px; }
+.bar .field { display: flex; align-items: center; gap: 8px; }
+.current { font: 15px/1.3 var(--mono); background: var(--lime); padding: 6px 10px; }
+.check { display: flex; align-items: center; gap: 8px; font: 600 15px/1 var(--sans); text-transform: uppercase; letter-spacing: .1em; cursor: pointer; }
+.check input { width: 20px; height: 20px; accent-color: var(--green); }
+
+.history { align-self: start; border: 1px solid var(--hair); background: var(--panel); padding: 14px; max-height: 320px; overflow: auto; }
+.history ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.history li + li { border-top: 1px solid var(--hair); }
+.history button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 8px 2px; cursor: pointer; }
+.history button:hover .hq { text-decoration: underline; }
+.history .hq { font: 14px/1.35 var(--mono); display: block; word-break: break-word; }
+.history .hm { font: 13px/1.3 var(--sans); color: var(--muted); letter-spacing: .04em; }
+
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; align-items: center; }
+
+details.drawer { border: 1px solid var(--hair); margin-top: 18px; background: var(--bg); }
+details.drawer > summary { cursor: pointer; padding: 12px 16px; list-style: none; display: flex; gap: 12px; align-items: baseline; }
+details.drawer > summary::-webkit-details-marker { display: none; }
+details.drawer > summary::before { content: "( + )"; font-family: var(--serif); color: var(--green); }
+details.drawer[open] > summary::before { content: "( – )"; }
+details.drawer > summary b { font: 700 24px/1 var(--display); text-transform: uppercase; }
+.drawer-body { padding: 4px 16px 18px; border-top: 1px solid var(--hair); }
+.builder { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 18px; margin-top: 14px; }
+.builder label { display: flex; flex-direction: column; gap: 6px; }
+.builder .wide { grid-column: span 2; }
+.builder .pair { display: flex; gap: 8px; }
+.builder .pair input { width: 100%; }
+.picker { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
+.picker .tile { border: 1px solid var(--hair); background: var(--bg); padding: 0; cursor: pointer; text-align: left; }
+.picker .tile:hover, .picker .tile[aria-pressed="true"] { border-color: var(--green); }
+.picker [aria-pressed="true"] { background: var(--lime); }
+.picker img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+.picker .cap { font: 13px/1.3 var(--mono); padding: 6px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.picker .aud { border: 1px solid var(--hair); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.picker .aud audio { width: 100%; }
+
+/* ---- instrumentation strip ---- */
+.strip { border: 1px solid var(--ink); background: var(--bg); }
+.strip .plan { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; padding: 14px 18px; border-bottom: 1px solid var(--hair); }
+.strip .plan .pn { font: 700 34px/1 var(--display); text-transform: uppercase; background: var(--lime); padding: 4px 10px; }
+.strip .plan .why { font-size: 18px; }
+.metrics { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.metric { padding: 14px 18px; border-right: 1px solid var(--hair); }
+.metric:last-child { border-right: 0; }
+.metric .num { margin: 6px 0 6px; }
+.metric .plain { font-size: 16px; color: var(--muted); line-height: 1.35; }
+
+/* ---- results ---- */
+.results { display: grid; grid-template-columns: 320px minmax(0, 1fr); gap: 28px; margin-top: 22px; }
+.side > * + * { margin-top: 18px; }
+.box { border: 1px solid var(--hair); background: var(--panel); padding: 14px; }
+.box img { width: 100%; display: block; border: 1px solid var(--hair); }
+.box audio { width: 100%; }
+.caption { font: 14px/1.35 var(--sans); color: var(--muted); margin-top: 8px; word-break: break-word; }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 22px 20px; }
+.card { border-top: 1px solid var(--ink); padding-top: 8px; }
+.card .idx { font: 600 13px/1 var(--mono); color: var(--muted); display: flex; justify-content: space-between; margin-bottom: 8px; }
+.card .ph { display: block; width: 100%; padding: 0; border: 1px solid var(--hair); background: var(--panel); cursor: zoom-in; }
+.card .ph img { width: 100%; aspect-ratio: 4/3; object-fit: cover; display: block; }
+.card .ph:hover { border-color: var(--green); }
+.card .audio-box { border: 1px solid var(--hair); background: var(--panel); padding: 14px 10px; }
+.card .audio-box audio { width: 100%; }
+.card .sp { font: 600 20px/1.2 var(--serif); margin-top: 8px; }
+.card .tg { font: 600 14px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .1em; color: var(--green); margin-top: 4px; }
+.card .row2 { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 6px; font: 15px/1.3 var(--mono); }
+.card .sim { background: var(--lime); padding: 1px 6px; }
+.card .more { margin-top: 8px; }
+.empty { padding: 24px; border: 1px dashed var(--hair); color: var(--muted); }
+.map svg { width: 100%; height: auto; display: block; background: var(--bg); border: 1px solid var(--hair); }
+
+.error { border: 1px solid var(--err); background: var(--err-bg); padding: 16px 18px; }
+.error .plainmsg { font-size: 20px; color: var(--err); font-weight: 600; }
+.error .raw { font: 15px/1.4 var(--mono); margin-top: 8px; color: var(--ink); }
+.explain-only { margin-top: 10px; font: 600 14px/1 var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--muted); }
+
+/* ---- compare ---- */
+table.t { border-collapse: collapse; width: 100%; font-size: 17px; }
+table.t th, table.t td { border-bottom: 1px solid var(--hair); padding: 9px 12px; text-align: left; vertical-align: top; }
+table.t th { font: 600 13px/1.3 var(--sans); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); border-bottom-color: var(--ink); }
+table.t td.n { font-family: var(--mono); text-align: right; white-space: nowrap; }
+table.t th.n { text-align: right; }
+table.t tr.win td { background: var(--lime); }
+.verdict { font: 400 30px/1.25 var(--serif); margin: 18px 0 6px; }
+.verdict b { font-weight: 700; }
+.cmp-cols { display: grid; gap: 24px; margin-top: 22px; }
+.cmp-cols h3 { font: 700 30px/1 var(--display); text-transform: uppercase; margin: 0 0 10px; }
+.cmp-cols .grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.cmp-cols .card .sp { font-size: 17px; }
+
+/* ---- dataset / benchmarks ---- */
+.figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--ink); }
+.figures > div { padding: 18px; border-right: 1px solid var(--hair); }
+.figures > div:last-child { border-right: 0; }
+.figures .big { font: 700 64px/1 var(--display); margin-top: 8px; }
+.bars { display: grid; grid-template-columns: 170px minmax(0, 1fr) 150px; gap: 6px 14px; align-items: center; }
+.bars .bar-track { height: 20px; background: var(--panel); border: 1px solid var(--hair); }
+.bars .bar-fill { height: 100%; background: var(--green); }
+.bars .v { font-family: var(--mono); text-align: right; font-size: 16px; }
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; }
+.bench-banner { border: 1px solid var(--ink); background: var(--panel); padding: 14px 18px; }
+figure { margin: 0; }
+figure img { max-width: 100%; border: 1px solid var(--hair); background: #fff; display: block; }
+figcaption { font: 14px/1.4 var(--sans); color: var(--muted); margin-top: 8px; }
+dl.gloss { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 0; border-top: 1px solid var(--ink); max-width: 1200px; }
+dl.gloss dt, dl.gloss dd { padding: 14px 0; border-bottom: 1px solid var(--hair); margin: 0; }
+dl.gloss dt { font: 700 24px/1.1 var(--display); text-transform: uppercase; padding-right: 18px; }
+
+/* ---- detail dialog ---- */
+dialog { border: 1px solid var(--ink); background: var(--bg); padding: 0; max-width: min(1100px, 94vw); width: 100%; color: var(--ink); }
+dialog::backdrop { background: rgba(31,42,18,.55); }
+.dlg { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.dlg .pic { background: var(--panel); padding: 20px; border-right: 1px solid var(--hair); }
+.dlg .pic img { width: 100%; display: block; border: 1px solid var(--hair); }
+.dlg .meta { padding: 20px 24px; }
+.dlg h3 { font: 700 44px/1 var(--display); text-transform: uppercase; margin: 6px 0 14px; }
+.dlg table td:first-child { font: 600 13px/1.3 var(--sans); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); width: 38%; }
+.dlg table td { font-size: 16px; word-break: break-word; }
+#detail .close { position: absolute; top: 12px; right: 12px; z-index: 1; background: var(--bg); }
+
+footer { border-top: 1px solid var(--ink); margin-top: 40px; padding: 18px 0 28px; color: var(--muted); font-size: 16px; display: flex; justify-content: space-between; gap: 20px; flex-wrap: wrap; }
+[hidden] { display: none !important; }
+@media (max-width: 1200px) {
+  .workspace, .results, .two, .dlg { grid-template-columns: 1fr; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .builder { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+</style>
+</head>
+<body>
+<header class="band">
+  <div class="wrap">
+    <div class="top">
+      <span class="label">CPSC 513 · Multimodal Database Engine · read-only explorer</span>
+      <span class="scale-tag" id="scaleTag" title="Checkpoint opened by ui/server.py --scale">checkpoint …</span>
+    </div>
+    <h1><span class="paren">(</span> Field Index <span class="paren">)</span><span class="script">field notes</span></h1>
+    <p class="lede">Southern California iNaturalist photos and Xeno-canto recordings, searched by metadata, by similarity, or both, with the engine's own plan and cost for every query.</p>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button role="tab" aria-selected="true" aria-controls="tab-query" id="t-query">Query</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-dataset" id="t-dataset">Dataset</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-bench" id="t-bench">Benchmarks</button>
+      <button role="tab" aria-selected="false" aria-controls="tab-guide" id="t-guide">Guide</button>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+<!-- ====================================================== QUERY -->
+<section class="tab" id="tab-query" role="tabpanel" aria-labelledby="t-query">
+  <div class="sec-head"><span class="no">(01)</span><h2>Query</h2><span class="label">same language as the REPL · ⌘↵ runs</span></div>
+  <div class="workspace">
+    <div>
+      <label for="q" class="label">Query text</label>
+      <textarea id="q" spellcheck="false" aria-label="Query">FIND IMAGE WHERE taxon_group = 'Aves' SIMILAR TO 'queries/image/inat_286951647.jpg' LIMIT 5</textarea>
+      <div class="bar">
+        <button class="btn primary" id="run">Run</button>
+        <button class="btn" id="compare" title="Runs this query under each applicable strategy, back to back, then restores auto">Compare strategies</button>
+        <label class="check"><input type="checkbox" id="explain"> EXPLAIN only</label>
+        <span class="field"><label class="label" for="strategy">Strategy</label><select id="strategy"></select></span>
+        <span class="field"><label class="label" for="ann">ANN config</label><select id="ann"></select></span>
+        <span class="current" id="current" aria-live="polite">…</span>
+      </div>
+      <div class="examples">
+        <span class="label">Examples</span>
+        <button class="btn small" data-q="FIND IMAGE WHERE taxon_group = 'Aves' SIMILAR TO 'queries/image/inat_286951647.jpg' LIMIT 5">Mallard · Aves hybrid</button>
+        <button class="btn small" data-q="FIND IMAGE WHERE taxon_group = 'Amphibia' SIMILAR TO 'queries/image/inat_286951647.jpg' LIMIT 5">Mallard · Amphibia hybrid</button>
+        <button class="btn small" data-q="FIND IMAGE SIMILAR TO 'queries/image/inat_3418650.jpg' LIMIT 5" title="queries/image/inat_3418650.jpg is byte-identical to query.jpg">query.jpg similarity</button>
+        <button class="btn small" data-q="FIND AUDIO SIMILAR TO 'queries/audio/XC483519.mp3' LIMIT 5">Flammulated Owl audio</button>
+        <button class="btn small" data-q="FIND IMAGE WHERE taxon_group = 'Amphibia' AND timestamp >= '2024-01-01' LIMIT 5">Amphibia since 2024</button>
+        <button class="btn small" data-q="GET 513">GET 513</button>
+      </div>
+    </div>
+    <aside class="history" aria-label="Query history">
+      <span class="label">(  ) This session</span>
+      <ol id="history"><li class="note" style="padding:8px 0">No queries yet.</li></ol>
+    </aside>
+  </div>
+
+  <details class="drawer" id="builderDrawer">
+    <summary><b>Query builder</b><span class="note">fills the query box so you can see the language</span></summary>
+    <div class="drawer-body">
+      <form class="builder" id="builder" onsubmit="return false">
+        <label><span class="label">Media type</span><select id="b-media"><option value="IMAGE">IMAGE</option><option value="AUDIO">AUDIO</option></select></label>
+        <label><span class="label">Taxon group</span><select id="b-taxon"><option value="">(any)</option></select></label>
+        <label><span class="label">LIMIT</span><input type="number" id="b-limit" min="1" max="1000" value="5"></label>
+        <label><span class="label">Strategy</span><select id="b-strategy"></select></label>
+        <label class="wide"><span class="label">Date range (timestamp)</span><span class="pair"><input type="date" id="b-from" aria-label="from date"><input type="date" id="b-to" aria-label="to date"></span></label>
+        <label class="wide"><span class="label">Similar to (file path or #id) · pick below</span><input type="text" id="b-sim" placeholder="queries/image/… or #513"></label>
+        <label class="wide"><span class="label">Latitude min / max</span><span class="pair"><input type="number" step="0.01" id="b-latmin" placeholder="32.5"><input type="number" step="0.01" id="b-latmax" placeholder="34.5"></span></label>
+        <label class="wide"><span class="label">Longitude min / max</span><span class="pair"><input type="number" step="0.01" id="b-lngmin" placeholder="-120.5"><input type="number" step="0.01" id="b-lngmax" placeholder="-117.0"></span></label>
+        <div class="wide" style="display:flex;gap:12px;align-items:end"><button class="btn" id="b-write" type="button">Write to query box</button><button class="btn small" id="b-clear" type="button">Clear</button></div>
+      </form>
+    </div>
+  </details>
+
+  <details class="drawer" id="pickerDrawer">
+    <summary><b>Query inputs</b><span class="note">held-out files in queries/ · choose one as the SIMILAR TO target</span></summary>
+    <div class="drawer-body">
+      <div class="label" style="margin-top:12px">Photos · queries/image</div>
+      <div class="picker" id="pickImages"></div>
+      <div class="label" style="margin-top:18px">Recordings · queries/audio</div>
+      <div class="picker" id="pickAudio"></div>
+    </div>
+  </details>
+
+  <div class="sec-head"><span class="no">(02)</span><h2>Results</h2><span class="label" id="resultLabel">live, single query</span></div>
+  <div id="out"><div class="empty">Run a query, pick an example, or build one above.</div></div>
+</section>
+
+<!-- ====================================================== DATASET -->
+<section class="tab" id="tab-dataset" role="tabpanel" aria-labelledby="t-dataset" hidden>
+  <div id="datasetOut"><div class="empty">Loading…</div></div>
+</section>
+
+<!-- ====================================================== BENCHMARKS -->
+<section class="tab" id="tab-bench" role="tabpanel" aria-labelledby="t-bench" hidden>
+  <div id="benchOut"><div class="empty">Loading…</div></div>
+</section>
+
+<!-- ====================================================== GUIDE -->
+<section class="tab" id="tab-guide" role="tabpanel" aria-labelledby="t-guide" hidden>
+  <div class="sec-head"><span class="no">(01)</span><h2>How to read the numbers</h2></div>
+  <dl class="gloss">
+    <dt>Plan</dt><dd>The execution strategy the planner chose (or that you forced with <b>Strategy</b>): <span class="mono">index</span>, <span class="mono">scan</span>, <span class="mono">exact</span>, <span class="mono">ann</span>, <span class="mono">filter_first</span> or <span class="mono">vector_first</span>. The sentence next to it is the planner's own reason.</dd>
+    <dt>Latency</dt><dd>Time spent searching, measured by the engine. It excludes the time to embed the query file, which is reported separately as <b>embedding</b>. The first similarity query also pays for loading CLIP, so its embedding time is much higher.</dd>
+    <dt>Candidates examined</dt><dd>How many catalog records or vectors the plan actually looked at before returning its rows. Fewer is cheaper. A full scan examines every image (or every recording).</dd>
+    <dt>Page requests vs. physical reads</dt><dd>Page requests are every 4 KB page the plan asked the buffer pool for. Physical reads are the subset that weren't already cached and had to come from disk. Running the same query twice usually keeps page requests the same and drops physical reads, so results depend on what ran before.</dd>
+    <dt>Selectivity</dt><dd>The fraction of objects the WHERE clause is expected to keep. The planner estimates it from per-value counts of <span class="mono">taxon_group</span>. Range predicates (dates, lat/lng) have no counts, so they don't narrow the estimate.</dd>
+    <dt>Filter-first</dt><dd>For a hybrid query: use the B+ tree to fetch every object matching the WHERE clause, then score each survivor exactly against the query vector. Cheap when the filter is selective (few survivors).</dd>
+    <dt>Vector-first</dt><dd>For a hybrid query: ask the ANN index for nearest neighbours first, then drop those failing the WHERE clause, over-fetching until LIMIT rows survive. Cheap when the filter is broad. The planner switches at an estimated selectivity of 0.08.</dd>
+    <dt>ANN vs. exact</dt><dd><b>Exact</b> compares the query vector with every stored vector, which is always correct. <b>ANN</b> walks an HNSW graph and looks at far fewer vectors, so it may occasionally miss a true neighbour. Config A searches fewer candidates (faster); config B searches more (higher recall).</dd>
+    <dt>Similarity</dt><dd>Cosine similarity between embeddings, higher is closer. Image scores (CLIP) and audio scores (MFCC) are not comparable to each other; audio scores bunch near 1.0.</dd>
+  </dl>
+</section>
+
+<footer>
+  <span>Photos: iNaturalist observers (CC0 / CC BY / CC BY-NC). Recordings: Xeno-canto contributors. Credits in data/ATTRIBUTION.csv.</span>
+  <span class="mono">read-only · 127.0.0.1</span>
+</footer>
+</main>
+
+<dialog id="detail" aria-label="Result details"></dialog>
+
+<script>
+"use strict";
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const ms = (v) => (typeof v === "number" ? v.toFixed(3) + " ms" : "—");
+const int = (v) => (typeof v === "number" ? v.toLocaleString("en-US") : "—");
+const num = (v, d = 2) => { const n = Number(v); return Number.isFinite(n) ? n.toFixed(d) : "—"; };
+const bytes = (v) => { const n = Number(v); if (!Number.isFinite(n)) return "—";
+  const u = ["B", "KB", "MB", "GB"]; let i = 0, x = n; while (x >= 1024 && i < u.length - 1) { x /= 1024; i++; } return `${x.toFixed(i ? 1 : 0)} ${u[i]}`; };
+const plural = (n, w, p) => `${int(n)} ${n === 1 ? w : (p || w + "s")}`;
+
+let ST = null;              // server state
+const HISTORY = [];
+const ROWS = new Map();     // key -> row, for the detail view
+let STATS = null;
+
+async function api(url, body) {
+  const r = body === undefined ? await fetch(url) : await fetch(url, {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  return r.json();
+}
+
+/* ---------------------------------------------------------------- state */
+function showState(st) {
+  if (!st) return;
+  ST = st;
+  const s = $("#strategy"), a = $("#ann"), bs = $("#b-strategy");
+  if (!s.options.length) {
+    st.strategies.forEach((x) => { s.add(new Option(x, x)); bs.add(new Option(x, x)); });
+    st.ann_configs.forEach((x) => a.add(new Option(x, x)));
+  }
+  s.value = st.strategy; a.value = st.ann;
+  $("#current").textContent = `.set strategy ${st.strategy} · .set ann ${st.ann}`;
+  $("#scaleTag").textContent = `checkpoint ${st.scale}`;
+}
+
+/* ---------------------------------------------------------------- plain-language errors */
+function friendly(raw) {
+  const m = String(raw);
+  const rules = [
+    [/DELETE is disabled/, "This viewer is read-only, so DELETE is turned off."],
+    [/dot commands/, "Use the Strategy and ANN config menus instead of .set commands."],
+    [/^file not found/, "That SIMILAR TO file doesn't exist. Paths are relative to the project folder, e.g. queries/image/…"],
+    [/^could not read/, "The engine couldn't decode that file as an image or recording."],
+    [/not found \(or deleted\)/, "There is no object with that id."],
+    [/VIDEO is not supported/, "Video isn't indexed. This engine stores images and audio only."],
+    [/has no similarity step/, "The forced strategy can't rank by similarity. Switch Strategy to auto, exact or ann."],
+    [/requires a WHERE taxon_group/, "Index plans need a WHERE taxon_group = '…' predicate to use the B+ tree."],
+    [/requires a SIMILAR TO/, "This strategy needs a SIMILAR TO clause."],
+    [/requires both a WHERE clause and a SIMILAR TO/, "Hybrid strategies need both a WHERE clause and SIMILAR TO."],
+    [/ignores WHERE predicates/, "Exact and ANN ignore WHERE. For a hybrid query use filter_first or vector_first (or auto)."],
+    [/does not apply to GET/, "GET only runs as index or scan. Set Strategy to auto, index or scan."],
+    [/unexpected character|expected .* but found|unsupported operator|empty query|expected an integer/, "The query text doesn't parse. Check the spelling and quoting against the examples."],
+    [/invalid date literal/, "Dates must be written as 'YYYY-MM-DD'."],
+    [/compare needs/, "Compare needs a FIND or GET query."],
+  ];
+  const hit = rules.find(([re]) => re.test(m));
+  return `<div class="error" role="alert"><div class="plainmsg">${esc(hit ? hit[1] : "The engine rejected this query.")}</div><div class="raw">engine: ${esc(m)}</div></div>`;
+}
+
+/* ---------------------------------------------------------------- instrumentation */
+function noun(info, n) {
+  if (!info || info.kind === "get") return n === 1 ? "object" : "objects";
+  return info.media_type === "audio" ? (n === 1 ? "recording" : "recordings") : (n === 1 ? "image" : "images");
+}
+function totalFor(info) {
+  if (!ST || !info) return null;
+  if (info.kind === "get") return ST.totals.objects;
+  return ST.totals[info.media_type] ?? null;
+}
+function strip(res, info) {
+  // Values come straight from the engine's QueryResult; the sentences only restate them.
+  const c = res.candidates_examined, p = res.page_requests, r = res.physical_reads, tot = totalFor(info);
+  const candLine = info && info.kind === "get"
+    ? (c ? `Found the id with ${plural(c, "index probe")}` : "The id isn't in the index")
+    : (tot != null ? `Looked at ${int(c)} of ${int(tot)} ${noun(info, tot)}` : `Looked at ${plural(c, noun(info, 1), noun(info, 2))}`);
+  const pageLine = `Asked the buffer pool for ${plural(p, "page")} (4 KB each)`;
+  const physLine = p ? `${int(r)} came from disk, ${int(p - r)} ${p - r === 1 ? "was" : "were"} already in memory` : "No pages needed";
+  const embLine = res.embedding_ms > 0 ? "Turning the query file into a vector (not part of latency)" : "Nothing to embed for this query";
+  const metric = (k, v, line) => `<div class="metric"><div class="label">${k}</div><div class="num">${v}</div><div class="plain">${esc(line)}</div></div>`;
+  return `<div class="strip">
+    <div class="plan"><span class="label">plan</span><span class="pn">${esc(res.plan_name)}</span><span class="why">${esc(res.plan_reason)}</span></div>
+    <div class="metrics">
+      ${metric("latency", ms(res.latency_ms), "Search time measured by the engine, excluding embedding")}
+      ${metric("embedding", ms(res.embedding_ms), embLine)}
+      ${metric("candidates examined", int(c), candLine)}
+      ${metric("page requests", int(p), pageLine)}
+      ${metric("physical reads", int(r), physLine)}
+    </div></div>`;
+}
+
+/* ---------------------------------------------------------------- results */
+function rowKey(row) { const k = `r${row.object_id}`; ROWS.set(k, row); return k; }
+function card(row, i) {
+  const k = rowKey(row), isAudio = row.media_type === "audio";
+  const media = !row.media_url ? `<div class="empty">media file not found</div>`
+    : isAudio ? `<div class="audio-box"><audio controls preload="none" src="${esc(row.media_url)}"></audio></div>`
+    : `<button class="ph" data-detail="${k}" aria-label="Details for ${esc(row.species)} #${esc(row.object_id)}"><img loading="lazy" src="${esc(row.media_url)}" alt="${esc(row.species)}"></button>`;
+  const sim = typeof row.similarity === "number" ? `<span class="sim" title="similarity">${row.similarity.toFixed(4)}</span>` : "";
+  const ll = row.lat != null ? `${num(row.lat, 3)}, ${num(row.lng, 3)}` : "";
+  const sub = isAudio ? [row.call_type, row.duration != null ? `${row.duration}s` : null].filter(Boolean).join(" · ") : "";
+  return `<article class="card">
+    <div class="idx"><span>(${String(i + 1).padStart(2, "0")})</span><span>#${esc(row.object_id)}</span></div>
+    ${media}
+    <div class="sp">${esc(row.species || "—")}</div>
+    <div class="tg">${esc(row.taxon_group || "")}${isAudio ? " · audio" : ""}</div>
+    ${sub ? `<div class="caption" style="margin-top:4px">${esc(sub)}</div>` : ""}
+    <div class="row2"><span>${esc(ll)}</span>${sim}</div>
+    <div class="more"><button class="btn small" data-detail="${k}">Details</button></div>
+  </article>`;
+}
+function grid(rows) {
+  return rows.length ? `<div class="grid">${rows.map(card).join("")}</div>` : `<div class="empty">(no results)</div>`;
+}
+function creditLine(c) {
+  if (!c) return "";
+  return `${c.source === "xeno-canto" ? "Recording" : "Photo"}: ${c.creator || "unknown"} · ${c.source} ${c.source_id} · ${licenseText(c.license)}`;
+}
+function licenseText(l) {
+  if (!l) return "";
+  const m = /licenses\/([a-z-]+)\/([\d.]+)/.exec(l);
+  return m ? `CC ${m[1].toUpperCase()} ${m[2]}` : l.toUpperCase().replace(/^CC-/, "CC ").replace(/^CC0$/, "CC0");
+}
+function targetPanel(info) {
+  if (!info || info.kind !== "find") return `<div class="box"><div class="label">Query</div><div class="caption">GET by object id ${info ? "#" + esc(info.object_id) : ""}</div></div>`;
+  const t = info.target;
+  if (!t) return `<div class="box"><div class="label">Similar to</div><div class="caption">No SIMILAR TO clause: metadata only.</div></div>`;
+  let media;
+  if (t.kind === "object") media = `<div class="num">#${esc(t.object_id)}</div><div class="caption">a stored object's vector</div>`;
+  else if (!t.url) media = `<div class="caption">(file is outside queries/ and data/media/, so not shown)</div>`;
+  else if (info.media_type === "audio") media = `<audio controls preload="none" src="${esc(t.url)}"></audio>`;
+  else media = `<img src="${esc(t.url)}" alt="query photo">`;
+  return `<div class="box"><div class="label" style="margin-bottom:10px">(  ) Similar to</div>${media}
+    ${t.path ? `<div class="caption mono">${esc(t.path)}</div>` : ""}${t.credit ? `<div class="caption">${esc(creditLine(t.credit))}</div>` : ""}</div>`;
+}
+
+// SoCal box used at ingest (scripts/adapters.py BOX): lat 32.5–34.5, lng -120.5 to -117.0
+const BOX = {latMin: 32.5, latMax: 34.5, lngMin: -120.5, lngMax: -117.0};
+function mapSvg(rows) {
+  const pts = rows.map((r, i) => ({i, lat: Number(r.lat), lng: Number(r.lng)})).filter((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
+  if (!pts.length) return "";
+  const kx = Math.cos(33.5 * Math.PI / 180), W = 300, H = Math.round(W * (BOX.latMax - BOX.latMin) / ((BOX.lngMax - BOX.lngMin) * kx));
+  const x = (lng) => ((lng - BOX.lngMin) / (BOX.lngMax - BOX.lngMin)) * W, y = (lat) => H - ((lat - BOX.latMin) / (BOX.latMax - BOX.latMin)) * H;
+  let g = "";
+  for (let lng = -120; lng <= -117; lng += 0.5) g += `<line x1="${x(lng)}" y1="0" x2="${x(lng)}" y2="${H}" stroke="#a8b08a" stroke-width=".5"/>`;
+  for (let lat = 33; lat <= 34; lat += 0.5) g += `<line x1="0" y1="${y(lat)}" x2="${W}" y2="${y(lat)}" stroke="#a8b08a" stroke-width=".5"/>`;
+  const ref = [["Santa Barbara", 34.42, -119.70], ["Los Angeles", 34.05, -118.24], ["San Diego", 32.72, -117.16]]
+    .map(([n, la, ln]) => `<circle cx="${x(ln)}" cy="${y(la)}" r="2" fill="#4d5640"/><text x="${x(ln) - 5}" y="${y(la) + 11}" font-size="9" text-anchor="end" fill="#4d5640" font-family="Avenir Next, Helvetica Neue, sans-serif">${n}</text>`).join("");
+  const dots = pts.map((p) => `<g><circle cx="${x(p.lng)}" cy="${y(p.lat)}" r="7" fill="#d8ec8c" stroke="#1f2a12" stroke-width="1"/><text x="${x(p.lng)}" y="${y(p.lat) + 3}" font-size="8" text-anchor="middle" fill="#1f2a12" font-family="SF Mono, Menlo, monospace">${p.i + 1}</text></g>`).join("");
+  return `<div class="box map"><div class="label" style="margin-bottom:8px">Where the results were observed</div>
+    <svg viewBox="-14 -14 ${W + 28} ${H + 28}" role="img" aria-label="Result locations within the Southern California box">${g}${ref}${dots}</svg>
+    <div class="caption">Ingest box lat 32.5–34.5, lng −120.5 to −117.0; grid every 0.5°. Numbers match result order.</div></div>`;
+}
+
+function renderResult(d) {
+  const res = d.result;
+  ROWS.clear();
+  $("#resultLabel").textContent = `live, single query · ${res.rows.length} row${res.rows.length === 1 ? "" : "s"}`;
+  $("#out").innerHTML = strip(res, d.info) +
+    `<div class="results"><div class="side">${targetPanel(d.info)}${mapSvg(res.rows)}</div><div>${grid(res.rows)}</div></div>`;
+}
+function renderExplain(d) {
+  $("#resultLabel").textContent = "EXPLAIN · plan only, nothing run";
+  $("#out").innerHTML = `<div class="strip"><div class="plan"><span class="label">EXPLAIN → plan</span><span class="pn">${esc(d.plan_name)}</span><span class="why">${esc(d.plan_reason)}</span></div></div>
+    <div class="explain-only">The plan was chosen but not executed, so there are no rows and no cost numbers.</div>
+    <div class="results"><div class="side">${targetPanel(d.info)}</div><div></div></div>`;
+}
+
+/* ---------------------------------------------------------------- compare */
+function sameRows(a, b) {
+  const ia = a.rows.map((r) => r.object_id), ib = b.rows.map((r) => r.object_id);
+  if (ia.join() === ib.join()) return "identical";
+  const sb = new Set(ib), overlap = ia.filter((x) => sb.has(x)).length;
+  if (overlap === ia.length && ia.length === ib.length) return "same rows, different order";
+  return `different (${overlap} of ${ia.length} shared)`;
+}
+function renderCompare(d) {
+  ROWS.clear();
+  const ok = d.runs.filter((r) => r.result);
+  const base = ok[0];
+  let verdict = "";
+  if (ok.length >= 2) {
+    const sorted = [...ok].sort((a, b) => a.result.latency_ms - b.result.latency_ms);
+    const fast = sorted[0];
+    const others = sorted.slice(1).map((r) => `${(r.result.latency_ms / fast.result.latency_ms).toFixed(1)}× faster than <b>${esc(r.label)}</b>`).join(", ");
+    verdict = `<p class="verdict"><b>${esc(fast.label)}</b> was fastest: ${others}.</p>`;
+  }
+  const rows = d.runs.map((r) => r.result
+    ? `<tr class="${ok.length >= 2 && r.result.latency_ms === Math.min(...ok.map((o) => o.result.latency_ms)) ? "win" : ""}">
+        <td><b>${esc(r.label)}</b><div class="caption">${esc(r.result.plan_reason)}</div></td>
+        <td class="n">${ms(r.result.latency_ms)}</td><td class="n">${ms(r.result.embedding_ms)}</td>
+        <td class="n">${int(r.result.candidates_examined)}</td><td class="n">${int(r.result.page_requests)}</td><td class="n">${int(r.result.physical_reads)}</td>
+        <td>${r === base ? "(reference)" : esc(sameRows(base.result, r.result))}</td></tr>`
+    : `<tr><td><b>${esc(r.label)}</b></td><td colspan="6">${friendly(r.error)}</td></tr>`).join("");
+  const cols = d.runs.map((r) => `<div><h3>${esc(r.label)}</h3>${r.result ? grid(r.result.rows) : `<div class="empty">not run: ${esc(r.error)}</div>`}</div>`).join("");
+  $("#resultLabel").textContent = `compare · ${d.mode}`;
+  $("#out").innerHTML = `
+    <div class="results"><div class="side">${targetPanel(d.info)}</div><div>
+      <table class="t"><thead><tr><th>${esc(d.mode)} strategy</th><th class="n">latency</th><th class="n">embedding</th><th class="n">candidates</th><th class="n">page requests</th><th class="n">physical reads</th><th>rows vs. first</th></tr></thead><tbody>${rows}</tbody></table>
+      ${verdict}
+      <p class="note">Runs went back to back in the order shown, so later runs can find pages already cached (fewer physical reads). Strategy was restored to auto and the ANN config to ${esc(d.state.ann)}.</p>
+    </div></div>
+    <div class="cmp-cols" style="grid-template-columns: repeat(${d.runs.length}, minmax(0, 1fr))">${cols}</div>`;
+}
+
+/* ---------------------------------------------------------------- detail dialog */
+function openDetail(k) {
+  const r = ROWS.get(k); if (!r) return;
+  const skip = new Set(["media_url", "credit"]);
+  const meta = Object.entries(r).filter(([key]) => !skip.has(key)).map(([key, v]) => {
+    let val = v;
+    if (key === "timestamp" && typeof v === "number") val = `${v} (${new Date(v * 1000).toISOString().replace("T", " ").slice(0, 16)} UTC)`;
+    if (key === "similarity" && typeof v === "number") val = v.toFixed(4);
+    if (key === "size" && typeof v === "number") val = `${v} bytes (${bytes(v)})`;
+    return `<tr><td>${esc(key)}</td><td class="mono">${esc(val)}</td></tr>`;
+  }).join("");
+  const c = r.credit;
+  const credit = c ? `<tr><td>${c.source === "xeno-canto" ? "recordist" : "photographer"}</td><td>${esc(c.creator)}</td></tr>
+    <tr><td>license</td><td>${esc(licenseText(c.license))}</td></tr><tr><td>source</td><td>${esc(c.source)} ${esc(c.source_id)}</td></tr>
+    <tr><td>url</td><td class="mono">${esc(c.url)}</td></tr>` : `<tr><td>credit</td><td>not found in data/ATTRIBUTION.csv</td></tr>`;
+  const pic = r.media_type === "audio" ? `<audio controls preload="none" src="${esc(r.media_url)}" style="width:100%"></audio>`
+    : r.media_url ? `<img src="${esc(r.media_url)}" alt="${esc(r.species)}">` : "";
+  $("#detail").innerHTML = `<div style="position:relative"><button class="btn small close" id="dclose">Close</button><div class="dlg">
+    <div class="pic">${pic}<div class="caption">${esc(creditLine(c))}</div></div>
+    <div class="meta"><span class="label">object #${esc(r.object_id)} · ${esc(r.media_type)}</span><h3>${esc(r.species || "—")}</h3>
+      <table class="t"><tbody>${meta}${credit}</tbody></table></div></div></div>`;
+  $("#dclose").onclick = () => $("#detail").close();
+  $("#detail").showModal();
+  $("#dclose").focus();
+}
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-detail]"); if (b) openDetail(b.dataset.detail); });
+$("#detail").addEventListener("click", (e) => { if (e.target === $("#detail")) $("#detail").close(); });
+
+/* ---------------------------------------------------------------- run / history */
+function busy(on) { $$("#tab-query button, #tab-query select").forEach((b) => (b.disabled = on)); }
+function addHistory(q, summary) {
+  HISTORY.unshift({q, summary, t: new Date().toLocaleTimeString()});
+  $("#history").innerHTML = HISTORY.slice(0, 40).map((h, i) => `<li><button data-h="${i}"><span class="hq">${esc(h.q)}</span><span class="hm">${esc(h.t)} · ${esc(h.summary)}</span></button></li>`).join("");
+}
+$("#history").addEventListener("click", (e) => { const b = e.target.closest("[data-h]"); if (!b) return; const h = HISTORY[+b.dataset.h]; $("#q").value = h.q; run(); });
+
+async function run() {
+  const q = $("#q").value.trim(); if (!q) return;
+  busy(true);
+  try {
+    const d = await api("/api/query", {q, explain: $("#explain").checked});
+    showState(d.state);
+    if (d.error) { $("#out").innerHTML = friendly(d.error); $("#resultLabel").textContent = "error"; addHistory(q, "error"); return; }
+    if (d.explain) { renderExplain(d); addHistory(q, `EXPLAIN → ${d.plan_name}`); return; }
+    renderResult(d);
+    addHistory(q, `${d.result.plan_name} · ${ms(d.result.latency_ms)} · ${int(d.result.candidates_examined)} cand.`);
+  } catch (e) { $("#out").innerHTML = friendly(`request failed: ${e}`); }
+  finally { busy(false); }
+}
+async function compare() {
+  const q = $("#q").value.trim(); if (!q) return;
+  busy(true);
+  try {
+    const d = await api("/api/compare", {q});
+    showState(d.state);
+    if (d.error) { $("#out").innerHTML = friendly(d.error); return; }
+    renderCompare(d);
+    addHistory(q, `compare · ${d.mode}`);
+  } catch (e) { $("#out").innerHTML = friendly(`request failed: ${e}`); }
+  finally { busy(false); }
+}
+$("#run").onclick = run;
+$("#compare").onclick = compare;
+$("#q").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); run(); } });
+$$(".examples [data-q]").forEach((b) => (b.onclick = () => { $("#q").value = b.dataset.q; run(); }));
+$("#strategy").onchange = async (e) => { const d = await api("/api/set", {strategy: e.target.value}); showState(d.state); };
+$("#ann").onchange = async (e) => { const d = await api("/api/set", {ann: e.target.value}); showState(d.state); };
+
+/* ---------------------------------------------------------------- builder + picker */
+function fillTaxa() {
+  const mt = $("#b-media").value.toLowerCase(), sel = $("#b-taxon"), keep = sel.value;
+  const counts = STATS?.stats?.taxon_group_counts?.[mt] || {};
+  sel.innerHTML = `<option value="">(any)</option>` + Object.entries(counts).map(([g, n]) => `<option value="${esc(g)}">${esc(g)} (${int(n)})</option>`).join("");
+  if (counts[keep] != null) sel.value = keep;
+}
+$("#b-media").onchange = fillTaxa;
+function buildQuery() {
+  const preds = [];
+  const tg = $("#b-taxon").value; if (tg) preds.push(`taxon_group = '${tg}'`);
+  if ($("#b-from").value) preds.push(`timestamp >= '${$("#b-from").value}'`);
+  if ($("#b-to").value) preds.push(`timestamp <= '${$("#b-to").value}'`);
+  [["b-latmin", "lat >="], ["b-latmax", "lat <="], ["b-lngmin", "lng >="], ["b-lngmax", "lng <="]].forEach(([id, op]) => {
+    const v = $("#" + id).value; if (v !== "") preds.push(`${op} ${v}`); });
+  let q = `FIND ${$("#b-media").value}`;
+  if (preds.length) q += ` WHERE ${preds.join(" AND ")}`;
+  const sim = $("#b-sim").value.trim();
+  if (sim) q += sim.startsWith("#") ? ` SIMILAR TO ${sim}` : ` SIMILAR TO '${sim}'`;
+  const lim = parseInt($("#b-limit").value, 10); if (lim > 0) q += ` LIMIT ${lim}`;
+  return q;
+}
+$("#b-write").onclick = async () => {
+  $("#q").value = buildQuery();
+  const s = $("#b-strategy").value;
+  if (ST && s && s !== ST.strategy) { const d = await api("/api/set", {strategy: s}); showState(d.state); }
+  $("#q").focus();
+};
+$("#b-clear").onclick = () => { $("#builder").reset(); fillTaxa(); if (ST) $("#b-strategy").value = ST.strategy; };
+
+async function loadPicker() {
+  const d = await api("/api/queries");
+  $("#pickImages").innerHTML = d.image.map((f) => `<button class="tile" type="button" aria-pressed="false" title="${esc(f.path)}" data-path="${esc(f.path)}" data-media="IMAGE"><img loading="lazy" src="${esc(f.url)}" alt=""><div class="cap">${esc(f.path.split("/").pop())}</div></button>`).join("") || `<div class="empty">no files</div>`;
+  $("#pickAudio").innerHTML = d.audio.map((f) => `<div class="aud"><audio controls preload="none" src="${esc(f.url)}"></audio><div class="cap mono" title="${esc(f.path)}">${esc(f.path.split("/").pop())}</div>${f.credit ? `<div class="caption" style="margin:0">${esc(f.credit.creator)}</div>` : ""}<button class="btn small" type="button" aria-pressed="false" data-path="${esc(f.path)}" data-media="AUDIO">Use</button></div>`).join("") || `<div class="empty">no files</div>`;
+}
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".picker [data-path]"); if (!b) return;
+  $$(".picker [data-path]").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  $("#b-sim").value = b.dataset.path;
+  if ($("#b-media").value !== b.dataset.media) { $("#b-media").value = b.dataset.media; fillTaxa(); }
+  $("#q").value = buildQuery();
+  $("#builderDrawer").open = true;
+});
+
+/* ---------------------------------------------------------------- dataset tab */
+function barsBlock(title, counts, total) {
+  const entries = Object.entries(counts || {}).sort((a, b) => b[1] - a[1]);
+  const max = Math.max(1, ...entries.map((e) => e[1]));
+  return `<div><div class="label" style="margin-bottom:10px">${esc(title)}</div><div class="bars">${entries.map(([g, n]) =>
+    `<span>${esc(g)}</span><div class="bar-track" title="${int(n)}"><div class="bar-fill" style="width:${(n / max * 100).toFixed(2)}%"></div></div><span class="v">${int(n)}${total ? ` <span class="caption">${(n / total * 100).toFixed(1)}%</span>` : ""}</span>`).join("")}</div></div>`;
+}
+function renderDataset(d) {
+  const s = d.stats || {}, st = d.storage;
+  const fig = (k, v, c) => `<div><div class="label">${k}</div><div class="big">${v}</div>${c ? `<div class="caption">${c}</div>` : ""}</div>`;
+  const storeRows = st ? [
+      ["catalog (heap + vectors)", st.catalog_storage_bytes], ["indexes (B+ trees + HNSW)", st.index_storage_bytes],
+      ["metadata JSON", st.metadata_bytes], ["media files", st.media_storage_bytes],
+      ...Object.keys(st).filter((k) => k.startsWith("index_size_bytes_")).map((k) => [k.replace("index_size_bytes_", "index · "), st[k]]),
+      ["process RSS at benchmark", st.process_rss_bytes],
+    ].map(([k, v]) => `<tr><td>${esc(k)}</td><td class="n">${bytes(v)}</td><td class="n">${int(Number(v))}</td></tr>`).join("") : "";
+  const ann = s.ann_build_seconds ? Object.entries(s.ann_build_seconds).map(([k, v]) => `<tr><td>ANN build · ${esc(k)}</td><td class="n">${num(v, 2)} s</td></tr>`).join("") : "";
+  $("#datasetOut").innerHTML = `
+    <div class="sec-head"><span class="no">(01)</span><h2>Dataset · ${esc(d.scale)}</h2><span class="label">source: ${esc(d.stats_file)}</span></div>
+    <div class="figures">${fig("objects", int(s.total_objects))}${fig("images", int(s.image_count), "iNaturalist photos")}${fig("recordings", int(s.audio_count), "Xeno-canto, ≤ 60 s")}${fig("held out", `${int(s.held_out?.image)} + ${int(s.held_out?.audio)}`, "query files in queries/, never ingested")}</div>
+    <div class="sec-head"><span class="no">(02)</span><h2>Taxon groups</h2><span class="label">taxon_group_counts</span></div>
+    <div class="two">${barsBlock("Images", s.taxon_group_counts?.image, s.image_count)}${barsBlock("Audio", s.taxon_group_counts?.audio, s.audio_count)}</div>
+    <div class="sec-head"><span class="no">(03)</span><h2>Storage &amp; build</h2><span class="label">${st ? `storage: results/dataset_stats.csv (row ${esc(d.scale)})` : "storage row not found"}</span></div>
+    <div class="two">
+      <div>${st ? `<table class="t"><thead><tr><th>component</th><th class="n">size</th><th class="n">bytes</th></tr></thead><tbody>${storeRows}</tbody></table>` : `<div class="empty">results/dataset_stats.csv has no row for ${esc(d.scale)}.</div>`}</div>
+      <div><table class="t"><thead><tr><th>ingest</th><th class="n">value</th></tr></thead><tbody>
+        <tr><td>ingest time</td><td class="n">${num(s.ingest_seconds, 1)} s</td></tr>${ann}
+        <tr><td>audio reported by API</td><td class="n">${int(s.audio_reported_by_api)}</td></tr>
+        <tr><td>audio excluded (&gt; 60 s)</td><td class="n">${int(s.audio_excluded_over_60s)}</td></tr>
+        <tr><td>image download replacements</td><td class="n">${int(s.image_download_replacements)}</td></tr>
+        <tr><td>metadata JSON per object (mean / max)</td><td class="n">${num(s.metadata_json_bytes?.mean, 1)} / ${int(s.metadata_json_bytes?.max)} B</td></tr>
+      </tbody></table></div>
+    </div>`;
+}
+
+/* ---------------------------------------------------------------- benchmarks tab */
+let BENCH = null;
+function benchTables(scale) {
+  const T = BENCH.tables, f = (rows) => rows.filter((r) => r.scale_label === scale);
+  // workload 5: pivot by taxon group
+  const h = f(T.hybrid), groups = [...new Set(h.map((r) => r.taxon_group))];
+  const hy = groups.map((g) => {
+    const ff = h.find((r) => r.taxon_group === g && r.strategy === "filter_first"), vf = h.find((r) => r.taxon_group === g && r.strategy === "vector_first");
+    if (!ff || !vf) return "";
+    const a = Number(ff.p50_ms), b = Number(vf.p50_ms), win = a <= b ? "filter_first" : "vector_first", ratio = Math.max(a, b) / Math.min(a, b);
+    return `<tr><td>${esc(g)}</td><td class="n">${num(ff.selectivity, 4)}</td><td class="n">${num(a, 3)}</td><td class="n">${num(b, 3)}</td>
+      <td class="n">${num(ff.recall_at_10, 3)} / ${num(vf.recall_at_10, 3)}</td><td class="n">${num(ff.p50_page_requests_cold, 0)} / ${num(vf.p50_page_requests_cold, 0)}</td>
+      <td style="background:var(--lime)"><b>${win}</b> · ${ratio.toFixed(1)}×</td></tr>`;
+  }).join("");
+  const pl = f(T.point_lookup).map((r) => `<tr><td>${esc(r.method)}</td><td class="n">${num(r.p50_ms, 3)}</td><td class="n">${num(r.p95_ms, 3)}</td><td class="n">${num(r.p50_page_requests_cold, 0)}</td><td class="n">${esc(r.n_queries)}</td></tr>`).join("");
+  const s = f(T.structured), sg = [...new Set(s.map((r) => r.taxon_group))];
+  const sq = sg.map((g) => { const i = s.find((r) => r.taxon_group === g && r.method === "index"), c = s.find((r) => r.taxon_group === g && r.method === "scan");
+    if (!i || !c) return "";
+    return `<tr><td>${esc(g)}</td><td class="n">${num(i.selectivity, 4)}</td><td class="n">${num(i.p50_ms, 3)}</td><td class="n">${num(c.p50_ms, 3)}</td><td class="n">${num(i.p50_page_requests_cold, 0)}</td><td class="n">${num(c.p50_page_requests_cold, 0)}</td><td>${Number(i.p50_page_requests_cold) <= Number(c.p50_page_requests_cold) ? "index" : "scan"} reads fewer pages</td></tr>`; }).join("");
+  const ex = f(T.exact).map((r) => `<tr><td>exact</td><td class="n">${num(r.p50_ms, 3)}</td><td class="n">${num(r.p95_ms, 3)}</td><td class="n">1.000</td><td class="n">${num(r.p50_candidates_examined, 0)}</td><td class="n">${esc(r.n_queries)}</td></tr>`).join("");
+  const an = f(T.ann).map((r) => `<tr><td>ANN ${esc(r.config)}</td><td class="n">${num(r.p50_ms, 3)}</td><td class="n">${num(r.p95_ms, 3)}</td><td class="n">${num(r.recall_at_10, 3)}</td><td class="n">—</td><td class="n">${esc(r.n_queries)}</td></tr>`).join("");
+  return `
+    <div class="sec-head"><span class="no">(02)</span><h2>Hybrid crossover</h2><span class="label">results/${esc(BENCH.files.hybrid)}</span></div>
+    <table class="t"><thead><tr><th>taxon group</th><th class="n">selectivity</th><th class="n">filter_first p50 ms</th><th class="n">vector_first p50 ms</th><th class="n">recall@10 ff / vf</th><th class="n">p50 pages (cold) ff / vf</th><th>faster at p50</th></tr></thead><tbody>${hy || `<tr><td colspan="7">no rows for ${esc(scale)}</td></tr>`}</tbody></table>
+    <div class="sec-head"><span class="no">(03)</span><h2>Point lookup</h2><span class="label">results/${esc(BENCH.files.point_lookup)}</span></div>
+    <table class="t"><thead><tr><th>method</th><th class="n">p50 ms</th><th class="n">p95 ms</th><th class="n">p50 pages (cold)</th><th class="n">queries</th></tr></thead><tbody>${pl}</tbody></table>
+    <div class="sec-head"><span class="no">(04)</span><h2>Structured query</h2><span class="label">results/${esc(BENCH.files.structured)}</span></div>
+    <table class="t"><thead><tr><th>taxon group</th><th class="n">selectivity</th><th class="n">index p50 ms</th><th class="n">scan p50 ms</th><th class="n">index pages</th><th class="n">scan pages</th><th>pages</th></tr></thead><tbody>${sq}</tbody></table>
+    <div class="sec-head"><span class="no">(05)</span><h2>ANN vs. exact</h2><span class="label">results/${esc(BENCH.files.ann)} · ${esc(BENCH.files.exact)}</span></div>
+    <table class="t"><thead><tr><th>method</th><th class="n">p50 ms</th><th class="n">p95 ms</th><th class="n">recall@10</th><th class="n">p50 candidates</th><th class="n">queries</th></tr></thead><tbody>${ex}${an}</tbody></table>
+    <p class="note">Exact search is the ground truth, so its recall is 1 by definition.</p>`;
+}
+function renderBench() {
+  const scales = [...new Set(BENCH.tables.hybrid.map((r) => r.scale_label))];
+  const cur = scales.includes(BENCH.scale) ? BENCH.scale : scales[scales.length - 1];
+  const caps = {"workload5_hybrid.png": "Workload 5: filter-first vs. vector-first p50 latency by selectivity",
+    "workload2_page_requests_vs_selectivity.png": "Workload 2: index vs. scan page requests by selectivity",
+    "workload1_latency.png": "Workload 1: point lookup latency", "workload4_recall.png": "Workload 4: ANN recall"};
+  $("#benchOut").innerHTML = `
+    <div class="sec-head"><span class="no">(01)</span><h2>Benchmarks</h2><span class="label">offline · scripts/benchmark.py</span></div>
+    <div class="bench-banner"><b>These are benchmark results from scripts/benchmark.py</b>, read from the CSV and PNG files in results/. Each number summarises many queries (see the queries column) with cold-cache page counts. They are <b>not</b> the live single queries from the Query tab, and this page doesn't re-run them.
+      <div class="bar" style="margin-top:10px"><label class="label" for="benchScale">Scale</label><select id="benchScale">${scales.map((s) => `<option ${s === cur ? "selected" : ""}>${esc(s)}</option>`).join("")}</select><span class="caption">The open checkpoint is ${esc(BENCH.scale)}.</span></div></div>
+    <div id="benchTables">${benchTables(cur)}</div>
+    <div class="sec-head"><span class="no">(06)</span><h2>Figures</h2><span class="label">results/*.png</span></div>
+    <div class="two">${BENCH.images.map((im) => `<figure><img loading="lazy" src="${esc(im.url)}" alt="${esc(caps[im.name] || im.name)}"><figcaption>${esc(caps[im.name] || im.name)} · results/${esc(im.name)}</figcaption></figure>`).join("") || `<div class="empty">No PNGs in results/.</div>`}</div>`;
+  $("#benchScale").onchange = (e) => { $("#benchTables").innerHTML = benchTables(e.target.value); };
+}
+
+/* ---------------------------------------------------------------- tabs */
+const TABS = {"t-query": "tab-query", "t-dataset": "tab-dataset", "t-bench": "tab-bench", "t-guide": "tab-guide"};
+$$("nav.tabs button").forEach((b) => b.addEventListener("click", async () => {
+  $$("nav.tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  Object.values(TABS).forEach((id) => ($("#" + id).hidden = id !== TABS[b.id]));
+  if (b.id === "t-dataset" && STATS) renderDataset(STATS);
+  if (b.id === "t-bench" && !BENCH) { BENCH = await api("/api/benchmarks"); renderBench(); }
+}));
+
+/* ---------------------------------------------------------------- boot: reset to REPL defaults */
+(async () => {
+  const d = await api("/api/set", {strategy: "auto", ann: "A"});
+  showState(d.state);
+  $("#b-strategy").value = "auto";
+  STATS = await api("/api/stats");
+  fillTaxa();
+  loadPicker();
+  // Optional deep links: #tab=dataset|bench|guide, #q=<query> (runs it), #compare=<query>, #detail=1 (opens first result)
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get("tab")) $("#t-" + h.get("tab"))?.click();
+  if (h.get("q")) { $("#q").value = h.get("q"); await run(); }
+  if (h.get("compare")) { $("#q").value = h.get("compare"); await compare(); }
+  if (h.get("detail")) { const k = ROWS.keys().next().value; if (k) openDetail(k); }
+  if (h.get("open")) h.get("open").split(",").forEach((id) => { const el = $("#" + id); if (el) el.open = true; });
+})();
+</script>
+</body>
+</html>
