@@ -4,8 +4,8 @@ A small database engine for image and audio objects: a hand-written
 storage layer (4KB slotted-page heap file + LRU buffer pool), a
 hand-written disk-backed B+ tree, exact and approximate (hnswlib) vector
 search, and a hand-written query language with a cost-based planner. No
-SQL, no transactions, no GUI -- see `DECISIONS.md` for every design
-tradeoff.
+SQL, no transactions -- see `DECISIONS.md` for every design tradeoff.
+An optional read-only web explorer is in `ui/`.
 
 The dataset is real Southern California wildlife, all inside one box
 (lat 32.5 to 34.5, lng -120.5 to -117.0):
@@ -81,7 +81,7 @@ db> .exit
 
 After every query the CLI prints the chosen plan (and why), latency
 (excluding query-embedding time, which is shown separately), candidates
-examined, and buffer-pool page requests. `DEMO.md` is a full walkthrough.
+examined, and buffer-pool page requests.
 
 ## Schema
 

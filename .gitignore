@@ -28,7 +28,8 @@ report/*.out
 logs/
 queries/
 
-# Private: technical report and UI design references (kept locally, not submitted)
+# Local only
+DEMO.md
 report/
 ui/inspiration/
 ui/DESIGN.md

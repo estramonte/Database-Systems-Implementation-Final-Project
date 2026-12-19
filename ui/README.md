@@ -93,12 +93,11 @@ read from a real file in `results/` or `data/`.
   (`results/workload*.csv` / `.png`), labeled as offline benchmark results.
 - **Guide:** how to read the numbers.
 
-**Deep links** (handy for recording): `#q=<url-encoded query>` runs a
+**Deep links:** `#q=<url-encoded query>` runs a
 query on load, `#compare=<query>` runs a comparison,
 `#tab=dataset|bench|guide` opens a tab, `#detail=1` opens the first
 result, and `#open=builderDrawer,pickerDrawer` expands the drawers.
 
 Page requests and physical reads depend on what is already in the buffer
-pool, just as in the REPL. Start fresh and run queries in the same order
-to reproduce the numbers in `DEMO.md`. Rows and candidate counts do not
+pool, just as in the REPL. Rows and candidate counts do not
 depend on order.
